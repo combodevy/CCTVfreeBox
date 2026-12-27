@@ -1065,12 +1065,13 @@ public final class MainActivity extends Activity {
                 "      var ctx=c.getContext('2d',{willReadFrequently:true});" +
                 "      ctx.clearRect(0,0,16,16);" +
                 "      ctx.drawImage(v,0,0,16,16);" +
+                "      var img=ctx.getImageData(0,0,16,16).data;" +
                 "      var pts=[[4,6],[12,6],[4,10],[12,10],[6,13],[10,13]];" +
                 "      var allZero=true,allGreen=true;" +
                 "      var minR=255,maxR=0,minG=255,maxG=0,minB=255,maxB=0;" +
                 "      for(var i=0;i<pts.length;i++){" +
-                "        var d=ctx.getImageData(pts[i][0],pts[i][1],1,1).data;" +
-                "        var r=d[0],g=d[1],b=d[2],a=d[3];" +
+                "        var o=(pts[i][1]*16+pts[i][0])*4;" +
+                "        var r=img[o],g=img[o+1],b=img[o+2],a=img[o+3];" +
                 "        if(a>10)allZero=false;" +
                 "        if(!(r<=18&&g>=110&&g<=165&&b<=18&&a>=240))allGreen=false;" +
                 "        if(r<minR)minR=r;if(r>maxR)maxR=r;" +
@@ -1602,15 +1603,17 @@ public final class MainActivity extends Activity {
                 "    if(st==='PLAYING'&&v.readyState>=2&&v.currentTime>0.1){" +
                 "      try{" +
                 "        var c=document.createElement('canvas');c.width=16;c.height=16;" +
-                "        var ctx=c.getContext('2d');ctx.drawImage(v,0,0,16,16);" +
+                "        var ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(v,0,0,16,16);" +
+                "        var img=ctx.getImageData(0,0,16,16).data;" +
                 "        var pts=[[4,6],[12,6],[4,10],[12,10],[6,13],[10,13]];" +
                 "        var allG=true,minR=255,maxR=0,minG=255,maxG=0,minB=255,maxB=0;" +
                 "        for(var pi=0;pi<pts.length;pi++){" +
-                "          var d=ctx.getImageData(pts[pi][0],pts[pi][1],1,1).data;" +
-                "          if(!(d[0]<=18&&d[1]>=110&&d[1]<=165&&d[2]<=18&&d[3]>=240))allG=false;" +
-                "          if(d[0]<minR)minR=d[0];if(d[0]>maxR)maxR=d[0];" +
-                "          if(d[1]<minG)minG=d[1];if(d[1]>maxG)maxG=d[1];" +
-                "          if(d[2]<minB)minB=d[2];if(d[2]>maxB)maxB=d[2];" +
+                "          var o=(pts[pi][1]*16+pts[pi][0])*4;" +
+                "          var r=img[o],g=img[o+1],b=img[o+2],a=img[o+3];" +
+                "          if(!(r<=18&&g>=110&&g<=165&&b<=18&&a>=240))allG=false;" +
+                "          if(r<minR)minR=r;if(r>maxR)maxR=r;" +
+                "          if(g<minG)minG=g;if(g>maxG)maxG=g;" +
+                "          if(b<minB)minB=b;if(b>maxB)maxB=b;" +
                 "        }" +
                 "        if(allG&&(maxR-minR<=6)&&(maxG-minG<=6)&&(maxB-minB<=6))st='GREEN_SCREEN';" +
                 "      }catch(e){}" +
