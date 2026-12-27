@@ -19,13 +19,15 @@
         android:layout_gravity="top|start"
         android:layout_margin="24dp"
         android:background="#B3000000"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="10dp"
+        android:paddingLeft="16dp"
+        android:paddingTop="10dp"
+        android:paddingRight="16dp"
+        android:paddingBottom="10dp"
         android:textColor="#FFFFFFFF"
         android:textSize="20sp"
         android:visibility="gone" />
 
-    <!-- 进度提示: 右上角小字, 自动消失 -->
+    <!-- 进度/状态提示: 右上角小字, 自动消失 -->
     <TextView
         android:id="@+id/progress_hint"
         android:layout_width="wrap_content"
@@ -34,8 +36,10 @@
         android:layout_margin="16dp"
         android:background="#B3000000"
         android:maxWidth="320dp"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="6dp"
+        android:paddingLeft="12dp"
+        android:paddingTop="6dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="6dp"
         android:textColor="#FFFFFFFF"
         android:textSize="12sp"
         android:visibility="gone" />

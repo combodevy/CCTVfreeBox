@@ -17,6 +17,13 @@ local.properties
 *.keystore
 release.keystore
 
+# Debug / temporary artifacts
+.dbg/
+tmp_curl/
+.cctv-html-*.html
+.gitignore_debug
+debug-*.md
+
 # Logs
 *.log
 
