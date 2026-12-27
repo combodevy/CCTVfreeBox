@@ -112,17 +112,23 @@ public final class MainActivity extends Activity {
             "  }" +
             "  function fakeClickPlay(){" +
             "    if(!isYsh()||window.__yshClick)return;" +
-            "    var btns=document.querySelectorAll('.vjs-big-play-button,.cmg-play-btn,.btn-play,.play-btn,[class*=big][class*=play],[class*=vjs][class*=play],.play.play2,.videoFull,.full.full2,.play');" +
             "    var vs=document.querySelectorAll('video[id^=myvideo],video');" +
-            "    if(btns.length===0&&vs.length===0)return;" +
+            "    if(!vs||vs.length===0)return;" +
+            "    var readyPaused=false;" +
+            "    for(var k=0;k<vs.length;k++){" +
+            "      if((vs[k].currentSrc||vs[k].src)&&vs[k].readyState>=1&&vs[k].paused){readyPaused=true;break;}" +
+            "    }" +
+            "    if(!readyPaused)return;" +
             "    window.__yshClick=1;" +
+            "    var btns=document.querySelectorAll('.vjs-big-play-button,.cmg-play-btn,.btn-play,.play-btn,[class*=big][class*=play],[class*=vjs][class*=play]');" +
             "    for(var i=0;i<btns.length;i++){" +
-            "      try{btns[i].dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}" +
+            "      try{if(btns[i].offsetWidth>0)btns[i].dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}" +
             "      catch(e){try{btns[i].click();}catch(e2){}}" +
             "    }" +
             "    for(var j=0;j<vs.length;j++){" +
-            "      try{vs[j].muted=true;var fp=vs[j].play();if(fp&&fp.catch)fp.catch(function(){});}catch(e){}" +
-            "      try{vs[j].dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}catch(e){}" +
+            "      if((vs[j].currentSrc||vs[j].src)&&vs[j].paused){" +
+            "        try{vs[j].muted=true;var fp=vs[j].play();if(fp&&fp.catch)fp.catch(function(){});}catch(e){}" +
+            "      }" +
             "    }" +
             "  }" +
             "  function forceVisibleDetach(){" +
@@ -145,29 +151,36 @@ public final class MainActivity extends Activity {
             "    }" +
             "    if(el){" +
             "      if(el.parentNode&&el.parentNode!==document.body){" +
-            "        try{el.parentNode.removeChild(el);document.body.insertBefore(el,document.body.firstChild);}catch(err){}" +
+            "        try{el.parentNode.removeChild(el);document.body.insertBefore(el,document.body.firstChild);el.__cctvStyled=0;}catch(err){}" +
             "      }" +
-            "      try{" +
-            "        el.style.setProperty('position','fixed','important');el.style.setProperty('left','0','important');el.style.setProperty('top','0','important');" +
-            "        el.style.setProperty('width','100vw','important');el.style.setProperty('height','100vh','important');" +
-            "        el.style.setProperty('min-width','100vw','important');el.style.setProperty('min-height','100vh','important');" +
-            "        el.style.setProperty('max-width','none','important');el.style.setProperty('max-height','none','important');" +
-            "        el.style.setProperty('overflow','visible','important');el.style.setProperty('z-index','2147483647','important');" +
-            "        el.style.setProperty('background','#000','important');el.style.setProperty('display','block','important');" +
-            "        el.style.setProperty('visibility','visible','important');el.style.setProperty('opacity','1','important');" +
-            "        el.style.setProperty('transform','none','important');el.style.setProperty('margin','0','important');el.style.setProperty('padding','0','important');" +
-            "      }catch(err){}" +
+            "      if(!el.__cctvStyled||el.style.position!=='fixed'){" +
+            "        el.__cctvStyled=1;" +
+            "        try{" +
+            "          el.style.setProperty('position','fixed','important');el.style.setProperty('left','0','important');el.style.setProperty('top','0','important');" +
+            "          el.style.setProperty('width','100vw','important');el.style.setProperty('height','100vh','important');" +
+            "          el.style.setProperty('min-width','100vw','important');el.style.setProperty('min-height','100vh','important');" +
+            "          el.style.setProperty('max-width','none','important');el.style.setProperty('max-height','none','important');" +
+            "          el.style.setProperty('overflow','visible','important');el.style.setProperty('z-index','2147483647','important');" +
+            "          el.style.setProperty('background','#000','important');el.style.setProperty('display','block','important');" +
+            "          el.style.setProperty('visibility','visible','important');el.style.setProperty('opacity','1','important');" +
+            "          el.style.setProperty('transform','none','important');el.style.setProperty('margin','0','important');el.style.setProperty('padding','0','important');" +
+            "        }catch(err){}" +
+            "      }" +
             "    }" +
+            "    var elDetached=!!(el&&el.parentNode===document.body);" +
             "    for(var hi=0;hi<hideSels.length;hi++){" +
+            "      if(!elDetached&&hideSels[hi]==='#app')continue;" +
             "      try{" +
             "        var hns=document.querySelectorAll(hideSels[hi]);" +
             "        for(var hj=0;hj<hns.length;hj++){" +
             "          var hn=hns[hj];" +
             "          if(!hn||hn===el||hn.tagName==='VIDEO'||(hn.querySelector&&hn.querySelector('video')))continue;" +
-            "          hn.style.setProperty('display','none','important');" +
-            "          hn.style.setProperty('visibility','hidden','important');" +
-            "          hn.style.setProperty('opacity','0','important');" +
-            "          hn.style.setProperty('z-index','-1','important');" +
+            "          if(hn.style.display!=='none'){" +
+            "            hn.style.setProperty('display','none','important');" +
+            "            hn.style.setProperty('visibility','hidden','important');" +
+            "            hn.style.setProperty('opacity','0','important');" +
+            "            hn.style.setProperty('z-index','-1','important');" +
+            "          }" +
             "        }" +
             "      }catch(err){}" +
             "    }" +
@@ -176,17 +189,19 @@ public final class MainActivity extends Activity {
             "      try{" +
             "        var vv=vs2[vi];" +
             "        if(!vv.paused&&vv.videoWidth>0)hasPlayingVideo=true;" +
-            "        vv.style.setProperty('position','relative','important');" +
-            "        vv.style.setProperty('width','100%','important');vv.style.setProperty('height','100%','important');" +
-            "        vv.style.setProperty('min-width','100%','important');vv.style.setProperty('min-height','100%','important');" +
-            "        vv.style.setProperty('max-width','none','important');vv.style.setProperty('max-height','none','important');" +
-            "        vv.style.setProperty('left','0','important');vv.style.setProperty('top','0','important');" +
-            "        vv.style.setProperty('object-fit','contain','important');" +
-            "        vv.style.setProperty('background','#000','important');vv.style.setProperty('display','block','important');" +
-            "        vv.style.setProperty('visibility','visible','important');vv.style.setProperty('opacity','1','important');" +
-            "        vv.style.setProperty('transform','none','important');vv.style.setProperty('overflow','visible','important');" +
-            "        vv.style.setProperty('margin','0','important');vv.style.setProperty('padding','0','important');" +
-            "        if(vv.readyState>=2&&!vv.__cctvRebuildSurface){vv.__cctvRebuildSurface=1;try{vv.pause();var rp=vv.play();if(rp&&rp.catch)rp.catch(function(){});}catch(err2){}}" +
+            "        if(!vv.__cctvStyled||vv.style.position!=='relative'){" +
+            "          vv.__cctvStyled=1;" +
+            "          vv.style.setProperty('position','relative','important');" +
+            "          vv.style.setProperty('width','100%','important');vv.style.setProperty('height','100%','important');" +
+            "          vv.style.setProperty('min-width','100%','important');vv.style.setProperty('min-height','100%','important');" +
+            "          vv.style.setProperty('max-width','none','important');vv.style.setProperty('max-height','none','important');" +
+            "          vv.style.setProperty('left','0','important');vv.style.setProperty('top','0','important');" +
+            "          vv.style.setProperty('object-fit','contain','important');" +
+            "          vv.style.setProperty('background','#000','important');vv.style.setProperty('display','block','important');" +
+            "          vv.style.setProperty('visibility','visible','important');vv.style.setProperty('opacity','1','important');" +
+            "          vv.style.setProperty('transform','none','important');vv.style.setProperty('overflow','visible','important');" +
+            "          vv.style.setProperty('margin','0','important');vv.style.setProperty('padding','0','important');" +
+            "        }" +
             "      }catch(err){}" +
             "    }" +
             "    var now=Date.now();" +
@@ -284,7 +299,8 @@ public final class MainActivity extends Activity {
     private volatile boolean currentUseExoOnM3u8 = false;
     private volatile boolean exoPlayerActive = false;
     private volatile boolean isDestroyed = false;
-    private volatile boolean stallRetryIssued = false;
+    private volatile int autoReloadCount = 0;
+    private static final int MAX_AUTO_RELOAD = 2;
     private int redirectRetryCount = 0;
     private static final int MAX_REDIRECT_RETRY = 3;
 
@@ -405,7 +421,8 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * JS -> Android 桥接：视频首帧或广西台 WebGL 画布就绪后立即通知原生层淡出加载遮罩。
+     * JS -> Android 桥接：视频首帧或广西台 WebGL 画布就绪后立即通知原生层淡出加载遮罩，
+     * 并在检测到硬件解码异常绿屏帧时静默重载恢复。
      */
     private final class CctvBridge {
         @JavascriptInterface
@@ -414,6 +431,20 @@ public final class MainActivity extends Activity {
                 if (isDestroyed || gen != loadGeneration || exoPlayerActive) return;
                 String quality = formatQualityLabel(vw, vh, false);
                 dismissLoadingOverlay(gen, quality);
+            });
+        }
+
+        @JavascriptInterface
+        public void onGreenFrameDetected(final int gen) {
+            handler.post(() -> {
+                if (isDestroyed || gen != loadGeneration || exoPlayerActive) return;
+                Log.w(TAG, "[GREEN_FRAME_RECOVERY] 检测到解码绿屏帧 (gen=" + gen
+                        + ", retry=" + autoReloadCount + "/" + MAX_AUTO_RELOAD + ")");
+                if (autoReloadCount < MAX_AUTO_RELOAD && expectedOfficialUrl != null) {
+                    triggerChannelAutoRetry(gen, "正在优化视频解码...");
+                } else {
+                    dismissLoadingOverlay(gen, "高清直播");
+                }
             });
         }
     }
@@ -466,26 +497,49 @@ public final class MainActivity extends Activity {
         loadingSpinner.setVisibility(View.VISIBLE);
         loadingStatusText.setText("正在连接官方直播信号...");
 
-        final int gen = loadGeneration;
+        scheduleLoadingOverlayFallback(loadGeneration);
+    }
+
+    private void scheduleLoadingOverlayFallback(final int gen) {
+        if (loadingFallbackRunnable != null) {
+            handler.removeCallbacks(loadingFallbackRunnable);
+        }
         loadingFallbackRunnable = () -> {
             if (isDestroyed || gen != loadGeneration || !loadingOverlayVisible) return;
             if (committedGeneration != gen) {
                 // 目标频道页面尚未提交，绝不揭开遮罩暴露旧台冻结画面
                 loadingStatusText.setText("信号连接较慢，正在重连官方直播...");
-                loadingFallbackRunnable = () -> {
-                    if (!isDestroyed && gen == loadGeneration && loadingOverlayVisible) {
-                        if (committedGeneration != gen) {
-                            loadingSpinner.setVisibility(View.GONE);
-                            loadingStatusText.setText("信号响应超时，按 ▶ 刷新重试或 ▲▼ 换台");
-                        } else {
-                            dismissLoadingOverlay(gen, "高清直播");
-                        }
-                    }
-                };
-                handler.postDelayed(loadingFallbackRunnable, LOADING_MAX_WAIT_MS);
-                return;
+            } else {
+                // 已提交但尚未收到首帧通知：检查是否实际已有健康画面，绝不盲目揭幕暴露黑屏/绿屏/空白页
+                webView.evaluateJavascript(
+                        "(function(){" +
+                        "  var v=document.querySelector('video[id^=myvideo]')||document.querySelector('.video-js video')||document.getElementById('h5player_player')||document.querySelector('video');" +
+                        "  if(v&&!v.paused&&v.videoWidth>0&&v.readyState>=2&&v.currentTime>0.05){" +
+                        "    if((v.__cctvGreenCount&&v.__cctvGreenCount>0)||window.__cctvGreenNotified===" + gen + ")return 'WAIT';" +
+                        "    if(window.__cctvCheckFrameHealth&&window.__cctvCheckFrameHealth(v)!=='OK')return 'WAIT';" +
+                        "    return 'VIDEO:'+v.videoWidth+'x'+v.videoHeight;" +
+                        "  }" +
+                        "  var dhc=document.querySelector('#dhc-canvas canvas');" +
+                        "  if(dhc&&dhc.width>0&&dhc.height>0){return 'CANVAS:1920x1080';}" +
+                        "  return 'WAIT';" +
+                        "})()",
+                        val -> {
+                            if (isDestroyed || gen != loadGeneration || !loadingOverlayVisible) return;
+                            String res = decodeJsString(val);
+                            if (res != null && (res.startsWith("VIDEO:") || res.startsWith("CANVAS:"))) {
+                                dismissLoadingOverlay(gen, res.contains("1920") ? "1080P 超清直播" : "高清直播");
+                            } else {
+                                loadingStatusText.setText("正在缓冲高清画面，请稍候...");
+                            }
+                        });
             }
-            dismissLoadingOverlay(gen, "高清直播");
+            loadingFallbackRunnable = () -> {
+                if (!isDestroyed && gen == loadGeneration && loadingOverlayVisible) {
+                    loadingSpinner.setVisibility(View.GONE);
+                    loadingStatusText.setText("信号响应超时，按 ▶ 刷新重试或 ▲▼ 换台");
+                }
+            };
+            handler.postDelayed(loadingFallbackRunnable, 16000L);
         };
         handler.postDelayed(loadingFallbackRunnable, LOADING_MAX_WAIT_MS);
     }
@@ -615,11 +669,15 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 redirectRetryCount = 0;
-                if (isMatchingChannelPage(url, expectedOfficialUrl)) {
-                    committedGeneration = loadGeneration;
+                if (!isMatchingChannelPage(url, expectedOfficialUrl)) {
+                    Log.d(TAG, "忽略非目标频道 onPageStarted -> " + shortenUrl(url));
+                    return;
                 }
+                committedGeneration = loadGeneration;
                 updateLoadingProgress(28, "正在解析官方直播页面...");
-                injectDocumentWritePatch(view);
+                if (!needsDesktopUA(url)) {
+                    injectDocumentWritePatch(view);
+                }
                 injectM3u8Capture(view);
                 injectFastLoading(view);
                 injectAutoFullscreen(view, loadGeneration);
@@ -643,6 +701,11 @@ public final class MainActivity extends Activity {
                     }, 300);
                     return;
                 }
+                if (!isMatchingChannelPage(url, expectedOfficialUrl)) {
+                    Log.d(TAG, "忽略非目标频道 onPageFinished -> " + shortenUrl(url));
+                    return;
+                }
+                committedGeneration = loadGeneration;
                 updateLoadingProgress(80, "正在缓冲高清画面...");
                 injectAutoFullscreen(view, loadGeneration);
             }
@@ -839,7 +902,7 @@ public final class MainActivity extends Activity {
                 "  function insertScript(s){" +
                 "    try{" +
                 "      var el=document.createElement('script');" +
-                "      if(s.src){el.src=s.src;el.async=s.async||s.defer||true;}" +
+                "      if(s.src){el.src=s.src;el.async=!!(s.async||s.defer);}" +
                 "      else if(s.inline){el.text=s.inline;}" +
                 "      else{return;}" +
                 "      var p=document.currentScript&&document.currentScript.parentNode;" +
@@ -968,7 +1031,7 @@ public final class MainActivity extends Activity {
                 "    applyCss();" +
                 "    if(window.__ysh){window.__ysh.lockScroll();window.__ysh.fakeClickPlay();window.__ysh.forceVisibleDetach();}" +
                 "    if(window.__cctvFlStart===undefined)window.__cctvFlStart=Date.now();" +
-                "    if(Date.now()-window.__cctvFlStart<30000)setTimeout(FastLoading,200);" +
+                "    if(Date.now()-window.__cctvFlStart<30000){window.__cctvFlTimer=setTimeout(FastLoading,200);}else{window.__cctvFlTimer=null;}" +
                 "  }" +
                 "  if(document.readyState==='complete'||document.readyState==='interactive'){" +
                 "    FastLoading();" +
@@ -993,8 +1056,53 @@ public final class MainActivity extends Activity {
                 "    window.__cctvReadyNotified=__gen;" +
                 "    try{if(window.CctvBridge&&window.CctvBridge.onVideoReady){window.CctvBridge.onVideoReady(__gen,vw||0,vh||0);}}catch(e){}" +
                 "  }" +
+                "  function checkFrameHealth(v){" +
+                "    if(!v||v.paused||v.videoWidth<=0||v.readyState<2)return 'WAIT';" +
+                "    if(v.currentTime<=0.05)return 'WAIT';" +
+                "    try{" +
+                "      var c=window.__cctvProbeCanvas||(window.__cctvProbeCanvas=document.createElement('canvas'));" +
+                "      if(c.width!==16)c.width=16;if(c.height!==16)c.height=16;" +
+                "      var ctx=c.getContext('2d',{willReadFrequently:true});" +
+                "      ctx.clearRect(0,0,16,16);" +
+                "      ctx.drawImage(v,0,0,16,16);" +
+                "      var pts=[[4,6],[12,6],[4,10],[12,10],[6,13],[10,13]];" +
+                "      var allZero=true,allGreen=true;" +
+                "      var minR=255,maxR=0,minG=255,maxG=0,minB=255,maxB=0;" +
+                "      for(var i=0;i<pts.length;i++){" +
+                "        var d=ctx.getImageData(pts[i][0],pts[i][1],1,1).data;" +
+                "        var r=d[0],g=d[1],b=d[2],a=d[3];" +
+                "        if(a>10)allZero=false;" +
+                "        if(!(r<=18&&g>=110&&g<=165&&b<=18&&a>=240))allGreen=false;" +
+                "        if(r<minR)minR=r;if(r>maxR)maxR=r;" +
+                "        if(g<minG)minG=g;if(g>maxG)maxG=g;" +
+                "        if(b<minB)minB=b;if(b>maxB)maxB=b;" +
+                "      }" +
+                "      if(allZero)return 'WAIT';" +
+                "      if(allGreen&&(maxR-minR<=6)&&(maxG-minG<=6)&&(maxB-minB<=6))return 'GREEN';" +
+                "      return 'OK';" +
+                "    }catch(e){" +
+                "      return 'OK';" +
+                "    }" +
+                "  }" +
+                "  window.__cctvCheckFrameHealth=checkFrameHealth;" +
+                "  function evaluateVideoReady(v){" +
+                "    if(!v||window.__cctvReadyNotified===__gen)return;" +
+                "    var fh=checkFrameHealth(v);" +
+                "    if(fh==='OK'){" +
+                "      v.__cctvGreenCount=0;" +
+                "      notifyReady(v.videoWidth,v.videoHeight);" +
+                "    }else if(fh==='GREEN'){" +
+                "      v.__cctvGreenCount=(v.__cctvGreenCount||0)+1;" +
+                "      if(v.__cctvGreenCount>=3&&window.__cctvGreenNotified!==__gen){" +
+                "        window.__cctvGreenNotified=__gen;" +
+                "        try{if(window.CctvBridge&&window.CctvBridge.onGreenFrameDetected){window.CctvBridge.onGreenFrameDetected(__gen);}}catch(e){}" +
+                "      }" +
+                "    }" +
+                "  }" +
+                "  var lastZScanTs=0;" +
                 "  function ForceFullscreen(){" +
-                "    if(window.__ysh){window.__ysh.lockScroll();window.__ysh.fakeClickPlay();window.__ysh.forceVisibleDetach();}" +
+                "    var isYshPage=!!(window.__ysh&&window.__ysh.is());" +
+                "    if(isYshPage){window.__ysh.lockScroll();window.__ysh.fakeClickPlay();window.__ysh.forceVisibleDetach();}" +
                 "    var v=document.querySelector('video[id^=myvideo]')" +
                 "       || document.querySelector('.video-js video')" +
                 "       || document.querySelector('video.video-js')" +
@@ -1007,24 +1115,27 @@ public final class MainActivity extends Activity {
                 "      }" +
                 "    }catch(e){}" +
                 "    if(v){" +
-                "      try{v.volume=1;v.removeAttribute('poster');}catch(e){}" +
+                "      if(!v.__cctvSeenAt)v.__cctvSeenAt=Date.now();" +
+                "      try{v.volume=1;if(v.hasAttribute('poster'))v.removeAttribute('poster');}catch(e){}" +
                 "      if(!v.__cctvReadyHooked){" +
                 "        v.__cctvReadyHooked=true;" +
-                "        var onFrame=function(){if(!v.paused&&v.videoWidth>0&&v.readyState>=2){notifyReady(v.videoWidth,v.videoHeight);}};" +
+                "        var onFrame=function(){evaluateVideoReady(v);};" +
                 "        v.addEventListener('playing',onFrame);" +
                 "        v.addEventListener('timeupdate',onFrame);" +
                 "        v.addEventListener('loadeddata',onFrame);" +
                 "      }" +
                 "      if(!v.paused&&v.videoWidth>0&&v.readyState>=2){" +
-                "        notifyReady(v.videoWidth,v.videoHeight);" +
+                "        evaluateVideoReady(v);" +
                 "        if(v.muted&&!v.__cctvUnmutedOnce){" +
                 "          v.__cctvUnmutedOnce=true;" +
                 "          try{v.muted=false;v.volume=1;}catch(e){}" +
                 "          if(v.__cctvVjsPlayer){try{v.__cctvVjsPlayer.muted(false);}catch(e){}}" +
                 "        }" +
                 "      }" +
+                "      var hasMediaSrc=!!(v.currentSrc||v.src||v.readyState>=1||v.querySelector('source'));" +
+                "      var canAutoplay=isYshPage?(hasMediaSrc&&(v.readyState>=1||Date.now()-v.__cctvSeenAt>2000)):hasMediaSrc;" +
                 "      try{" +
-                "        if(v.paused&&!v.__cctvAutoplayStarted){" +
+                "        if(v.paused&&canAutoplay&&!v.__cctvAutoplayStarted){" +
                 "          v.__cctvAutoplayStarted=true;" +
                 "          v.muted=true;" +
                 "          var pp=v.__cctvVjsPlayer?v.__cctvVjsPlayer.play():v.play();" +
@@ -1043,19 +1154,21 @@ public final class MainActivity extends Activity {
                 "        }" +
                 "      }catch(e){}" +
                 "      try{if(!v.paused&&v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr2=v.webkitRequestFullscreen();if(fr2&&fr2.catch)fr2.catch(function(){});}}catch(e){}" +
-                "      v.style.position='fixed';" +
-                "      v.style.display='block';" +
-                "      v.style.visibility='visible';" +
-                "      v.style.opacity='1';" +
-                "      v.style.left='0';" +
-                "      v.style.top='0';" +
-                "      v.style.width='100vw';" +
-                "      v.style.height='100vh';" +
-                "      v.style.minWidth='100vw';" +
-                "      v.style.minHeight='100vh';" +
-                "      v.style.zIndex='999999';" +
-                "      v.style.objectFit='contain';" +
-                "      v.style.background='#000';" +
+                "      if(!isYshPage){" +
+                "        v.style.position='fixed';" +
+                "        v.style.display='block';" +
+                "        v.style.visibility='visible';" +
+                "        v.style.opacity='1';" +
+                "        v.style.left='0';" +
+                "        v.style.top='0';" +
+                "        v.style.width='100vw';" +
+                "        v.style.height='100vh';" +
+                "        v.style.minWidth='100vw';" +
+                "        v.style.minHeight='100vh';" +
+                "        v.style.zIndex='999999';" +
+                "        v.style.objectFit='contain';" +
+                "        v.style.background='#000';" +
+                "      }" +
                 "    }" +
                 "    var p=document.getElementById('player');" +
                 "    if(p){" +
@@ -1118,7 +1231,7 @@ public final class MainActivity extends Activity {
                 "    var ifs=document.querySelectorAll('iframe');" +
                 "    for(var fi=0;fi<ifs.length;fi++){ifs[fi].style.display='none';}" +
                 "    var mediaEl=v||dhcCanvas;" +
-                "    if(mediaEl){" +
+                "    if(mediaEl&&!isYshPage){" +
                 "      var node=mediaEl.parentNode;" +
                 "      while(node&&node!==document.body&&node!==document.documentElement){" +
                 "        node.style.overflow='visible';" +
@@ -1126,12 +1239,16 @@ public final class MainActivity extends Activity {
                 "        node.style.height='100vh';" +
                 "        node=node.parentNode;" +
                 "      }" +
-                "      var all=document.querySelectorAll('*');" +
-                "      for(var zi=0;zi<all.length;zi++){" +
-                "        var el=all[zi];" +
-                "        if(el===mediaEl||el.contains(mediaEl)||mediaEl.contains(el)||el.id==='player'||el.id==='dhc-canvas')continue;" +
-                "        var z=parseInt(window.getComputedStyle(el).zIndex)||0;" +
-                "        if(z>=999990){el.style.display='none';}" +
+                "      var nowZ=Date.now();" +
+                "      if(window.__cctvReadyNotified!==__gen&&nowZ-lastZScanTs>=1500){" +
+                "        lastZScanTs=nowZ;" +
+                "        var all=document.querySelectorAll('*');" +
+                "        for(var zi=0;zi<all.length;zi++){" +
+                "          var el=all[zi];" +
+                "          if(el===mediaEl||el.contains(mediaEl)||mediaEl.contains(el)||el.id==='player'||el.id==='dhc-canvas')continue;" +
+                "          var z=parseInt(window.getComputedStyle(el).zIndex)||0;" +
+                "          if(z>=999990){el.style.display='none';}" +
+                "        }" +
                 "      }" +
                 "    }" +
                 "  }" +
@@ -1140,7 +1257,8 @@ public final class MainActivity extends Activity {
                 "  function loop(){" +
                 "    ForceFullscreen();" +
                 "    count++;" +
-                "    if(count<100){window.__cctvAutoFsTimer=setTimeout(loop,300);}else{window.__cctvAutoFsTimer=null;}" +
+                "    var nextDelay=(window.__cctvReadyNotified===__gen)?1000:300;" +
+                "    if(count<100){window.__cctvAutoFsTimer=setTimeout(loop,nextDelay);}else{window.__cctvAutoFsTimer=null;}" +
                 "  }" +
                 "  window.__cctvAutoFsTimer=setTimeout(loop,300);" +
                 "})()";
@@ -1262,7 +1380,7 @@ public final class MainActivity extends Activity {
         loadGeneration++;
         capturedM3u8Url = null;
         hlsPlayerInjected = false;
-        stallRetryIssued = false;
+        autoReloadCount = 0;
         redirectRetryCount = 0;
         exitCustomFullscreen();
 
@@ -1278,7 +1396,9 @@ public final class MainActivity extends Activity {
 
         try {
             webView.evaluateJavascript(
-                    "(function(){if(window.__cctvAutoFsTimer){clearTimeout(window.__cctvAutoFsTimer);window.__cctvAutoFsTimer=null;}var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;}catch(e){}}})()",
+                    "(function(){if(window.__cctvAutoFsTimer){clearTimeout(window.__cctvAutoFsTimer);window.__cctvAutoFsTimer=null;}" +
+                    "if(window.__cctvFlTimer){clearTimeout(window.__cctvFlTimer);window.__cctvFlTimer=null;}" +
+                    "var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;vs[i].removeAttribute('src');vs[i].load();}catch(e){}}})()",
                     null);
             webView.stopLoading();
             webView.setVisibility(View.VISIBLE);
@@ -1330,6 +1450,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showChannelHint(String channelName, int displayNum, String subtitle) {
+        if (channelListVisible) return;
         handler.removeCallbacks(hideChannelHint);
         channelHintBox.animate().cancel();
         channelHintNum.setText(String.format(Locale.ROOT, "%02d", displayNum));
@@ -1396,23 +1517,53 @@ public final class MainActivity extends Activity {
         return candidate.startsWith("http") && isM3u8Url(candidate) ? candidate : null;
     }
 
+    private void triggerChannelAutoRetry(int gen, String statusMessage) {
+        if (isDestroyed || gen != loadGeneration || exoPlayerActive || expectedOfficialUrl == null) return;
+        if (autoReloadCount >= MAX_AUTO_RELOAD) return;
+        autoReloadCount++;
+        final String target = expectedOfficialUrl;
+        Log.w(TAG, "[AUTO_RETRY #" + autoReloadCount + "/" + MAX_AUTO_RELOAD + "] gen=" + gen
+                + " reason=" + statusMessage + " -> " + target);
+
+        committedGeneration = 0;
+        capturedM3u8Url = null;
+        hlsPlayerInjected = false;
+        redirectRetryCount = 0;
+
+        if (loadingOverlayVisible) {
+            currentLoadingProgress = 24;
+            loadingProgressBar.setProgress(currentLoadingProgress);
+            loadingSpinner.setVisibility(View.VISIBLE);
+            loadingStatusText.setText(statusMessage);
+        }
+
+        try {
+            webView.evaluateJavascript(
+                    "(function(){if(window.__cctvAutoFsTimer){clearTimeout(window.__cctvAutoFsTimer);window.__cctvAutoFsTimer=null;}" +
+                    "if(window.__cctvFlTimer){clearTimeout(window.__cctvFlTimer);window.__cctvFlTimer=null;}" +
+                    "var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;vs[i].removeAttribute('src');vs[i].load();}catch(e){}}})()",
+                    null);
+            webView.stopLoading();
+            if (autoReloadCount >= 2) {
+                webView.clearCache(false);
+            }
+            if (needsDesktopUA(target)) {
+                loadYangshipinWithHeaders(target);
+            } else {
+                webView.loadUrl(target);
+            }
+        } catch (Throwable ignored) {
+        }
+        scheduleWhiteScreenCheck();
+        scheduleLoadingOverlayFallback(gen);
+    }
+
     private void doWhiteScreenCheck(int gen, long elapsedMs) {
         if (isDestroyed || gen != loadGeneration || exoPlayerActive) return;
         if (committedGeneration != gen) {
             Log.w(TAG, "目标页面尚未提交(" + elapsedMs + "ms, gen=" + gen + ", committed=" + committedGeneration + ")");
-            if (elapsedMs == 5000L && !stallRetryIssued && expectedOfficialUrl != null) {
-                stallRetryIssued = true;
-                Log.w(TAG, "页面加载超时未响应，自动重试 -> " + expectedOfficialUrl);
-                updateLoadingProgress(24, "连接超时，正在重新请求信号...");
-                try {
-                    webView.stopLoading();
-                    if (needsDesktopUA(expectedOfficialUrl)) {
-                        loadYangshipinWithHeaders(expectedOfficialUrl);
-                    } else {
-                        webView.loadUrl(expectedOfficialUrl);
-                    }
-                } catch (Throwable ignored) {
-                }
+            if (elapsedMs == 5000L && autoReloadCount < MAX_AUTO_RELOAD && expectedOfficialUrl != null) {
+                triggerChannelAutoRetry(gen, "连接超时，正在重新请求信号...");
             }
             return;
         }
@@ -1448,6 +1599,22 @@ public final class MainActivity extends Activity {
                 "             ' vw='+v.videoWidth+' vh='+v.videoHeight+" +
                 "             ' id='+(v.id||'');" +
                 "    var st=v.paused?'PAUSED':((v.videoWidth===0||v.videoHeight===0)?'BLACK_SCREEN':'PLAYING');" +
+                "    if(st==='PLAYING'&&v.readyState>=2&&v.currentTime>0.1){" +
+                "      try{" +
+                "        var c=document.createElement('canvas');c.width=16;c.height=16;" +
+                "        var ctx=c.getContext('2d');ctx.drawImage(v,0,0,16,16);" +
+                "        var pts=[[4,6],[12,6],[4,10],[12,10],[6,13],[10,13]];" +
+                "        var allG=true,minR=255,maxR=0,minG=255,maxG=0,minB=255,maxB=0;" +
+                "        for(var pi=0;pi<pts.length;pi++){" +
+                "          var d=ctx.getImageData(pts[pi][0],pts[pi][1],1,1).data;" +
+                "          if(!(d[0]<=18&&d[1]>=110&&d[1]<=165&&d[2]<=18&&d[3]>=240))allG=false;" +
+                "          if(d[0]<minR)minR=d[0];if(d[0]>maxR)maxR=d[0];" +
+                "          if(d[1]<minG)minG=d[1];if(d[1]>maxG)maxG=d[1];" +
+                "          if(d[2]<minB)minB=d[2];if(d[2]>maxB)maxB=d[2];" +
+                "        }" +
+                "        if(allG&&(maxR-minR<=6)&&(maxG-minG<=6)&&(maxB-minB<=6))st='GREEN_SCREEN';" +
+                "      }catch(e){}" +
+                "    }" +
                 "    return 'OK:'+st+' src='+(v.src||v.currentSrc||'none').substring(0,60)+'|M3U8='+m3u8+'|'+diag;" +
                 "  }" +
                 "  var dhc=document.querySelector('#dhc-canvas canvas');" +
@@ -1488,17 +1655,32 @@ public final class MainActivity extends Activity {
             boolean canFallbackHls = capturedM3u8Url != null
                     && !capturedM3u8Url.contains("_web.m3u8")
                     && !hlsPlayerInjected;
+            boolean isYangshipin = expectedOfficialUrl != null && needsDesktopUA(expectedOfficialUrl);
             if (state.startsWith("NO_VIDEO")) {
                 Log.w(TAG, "=== 白屏诊断(" + elapsedMs + "ms) ===\n" + state);
-                if (elapsedMs >= 10000 && canFallbackHls) {
+                boolean isCompleteNoVideo = state.contains("RS=complete") && state.contains("videos=0");
+                boolean isEmptyBody = state.endsWith("BODY=") || state.contains("BODY=\n");
+                if (elapsedMs == 5000L && capturedM3u8Url == null && isCompleteNoVideo
+                        && (isEmptyBody || isYangshipin) && autoReloadCount < MAX_AUTO_RELOAD) {
+                    triggerChannelAutoRetry(gen, "页面渲染空白，正在自动重载...");
+                } else if (elapsedMs >= 10000L && canFallbackHls) {
                     hlsPlayerInjected = true;
                     injectHlsPlayer(capturedM3u8Url);
+                } else if (elapsedMs >= 10000L && capturedM3u8Url == null && autoReloadCount < MAX_AUTO_RELOAD) {
+                    triggerChannelAutoRetry(gen, "未检测到视频流，正在自动重试...");
+                }
+            } else if (state.contains("GREEN_SCREEN")) {
+                Log.w(TAG, "=== 绿屏诊断(" + elapsedMs + "ms) ===\n" + state);
+                if (autoReloadCount < MAX_AUTO_RELOAD) {
+                    triggerChannelAutoRetry(gen, "正在优化视频解码...");
                 }
             } else if (state.contains("BLACK_SCREEN")) {
                 Log.w(TAG, "=== 有声音无画面(" + elapsedMs + "ms) ===\n" + state);
-                if (elapsedMs >= 10000 && canFallbackHls) {
+                if (elapsedMs >= 10000L && canFallbackHls) {
                     hlsPlayerInjected = true;
                     injectHlsPlayer(capturedM3u8Url);
+                } else if (elapsedMs >= 10000L && autoReloadCount < MAX_AUTO_RELOAD) {
+                    triggerChannelAutoRetry(gen, "画面缓冲超时，正在切换线路重连...");
                 }
             } else if (state.contains("PAUSED")) {
                 Log.i(TAG, "=== 视频暂停重试(" + elapsedMs + "ms) === " + state);
@@ -1512,6 +1694,7 @@ public final class MainActivity extends Activity {
                         "  if(!v)return 'no_video';" +
                         "  var decor=document.querySelectorAll('.vjs-poster,.vjs-big-play-button,.vjs-control-bar,.vjs-loading-spinner,.vjs-error-display,.vjs-modal-dialog');" +
                         "  for(var i=0;i<decor.length;i++){decor[i].style.display='none';decor[i].style.visibility='hidden';decor[i].style.opacity='0';}" +
+                        "  if(!(v.currentSrc||v.src))return 'no_src_yet';" +
                         "  var pp=null;if(window.videojs&&v.id){try{pp=window.videojs.getPlayer(v.id);}catch(e){pp=null;}}" +
                         "  if(!v.__cctvAutoplayStarted){" +
                         "    v.__cctvAutoplayStarted=true;v.muted=true;" +
@@ -1527,7 +1710,7 @@ public final class MainActivity extends Activity {
                         "  return 'attempted_paused_retry';" +
                         "})()",
                         null);
-                if (elapsedMs >= 10000 && canFallbackHls) {
+                if (elapsedMs >= 10000L && canFallbackHls) {
                     hlsPlayerInjected = true;
                     injectHlsPlayer(capturedM3u8Url);
                 }
@@ -1984,6 +2167,11 @@ public final class MainActivity extends Activity {
     }
 
     private void showChannelList() {
+        handler.removeCallbacks(hideChannelHint);
+        channelHintBox.animate().cancel();
+        channelHintBox.setVisibility(View.GONE);
+        channelHintBox.setAlpha(1f);
+
         if (sortedChannelIndices == null) buildSortedChannelList();
         channelListItems.removeAllViews();
         selectedListIndex = 0;
