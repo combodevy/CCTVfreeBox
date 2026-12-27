@@ -38,18 +38,13 @@ jobs:
             fi
           done
 
-      # 安装 Android SDK
-      # 关键:固定 cmdline-tools 11.0,匹配 build-tools 34.0.0,避免 XML v3 vs v4 不匹配警告和重读
+      # 安装 Android SDK（显式指定 packages，避免 setup-android@v3 默认安装已废弃的 tools 包）
       - name: Setup Android SDK
         id: android-sdk
         uses: android-actions/setup-android@v3
         with:
-          cmdline-tools: '11.0'
-          platforms: android-34
-          build-tools: 34.0.0
-          cache-disabled: false
-          # 显式开启自动接受 license(默认就是 true,这里写明以避免上一步显式 yes 的卡顿)
-          licenses: accept
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+          accept-android-sdk-licenses: true
 
       # 调试:确认 SDK 已正确安装(没有这一行,后面 AGP 静默失败时不知道原因)
       - name: Verify Android SDK
