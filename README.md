@@ -65,18 +65,19 @@ app/src/main/
 
 大部分频道通过 WebView 加载 `tv.cctv.com` 官方直播页，由页面内置的 HLS.js / HLSP2P 播放器播放。
 
-CCTV-6 使用央视频桌面端页面（`yangshipin.cn/tv/home?pid=600108442`），在 `shouldInterceptRequest` 中拦截 HLS m3u8 请求后切换到 ExoPlayer。原因是 WebView 的 `<video>` 元素在 Android TV 上存在 SurfaceView overlay 坐标计算 bug——音频正常但画面不可见。ExoPlayer 使用 `TextureView` 渲染，绕过了这个限制。
+CCTV-6 使用央视频桌面端页面（`yangshipin.cn/tv/home?pid=600001802`），在 `shouldInterceptRequest` 中拦截 HLS m3u8 请求后切换到 ExoPlayer。原因是 WebView 的 `<video>` 元素在 Android TV 上存在 SurfaceView overlay 坐标计算 bug——音频正常但画面不可见。ExoPlayer 使用 `TextureView` 渲染，绕过了这个限制。
 
 **m3u8 流类型判断**（关键逻辑）：
 
 ```
 shouldInterceptRequest 拦截到 .m3u8 URL 时:
+  if committedGeneration != reqGen 或 pid 不匹配 → 忽略旧频道残留请求
   if URL 包含 "_web.m3u8"  → CMG WASM 加密流,ExoPlayer 无法解码 → 不切 ExoPlayer,留在 WebView
   if URL 包含 "_fhd.m3u8"  → 标准 HLS 清流,ExoPlayer 可播 → 切 ExoPlayer
-  其他                      → 视为清流,切 ExoPlayer
+  其他央视频清流            → 切 ExoPlayer
 ```
 
-只有 `currentIsYangshipin == true && !exoPlayerActive && !isEncryptedWebM3u8` 三个条件同时满足时才切换 ExoPlayer。
+只有 `currentUseExoOnM3u8 == true && !exoPlayerActive && !isEncryptedWebM3u8 && !isGuangxiStream` 且频道页已提交、PID 匹配时才切换 ExoPlayer。
 
 **ExoPlayer HTTP 请求头**：必须携带与桌面 Chrome 一致的请求头，否则央视频服务器拒绝或返回异常流：
 
@@ -151,7 +152,7 @@ webView.setBackgroundColor(Color.TRANSPARENT);
 WebView.setWebContentsDebuggingEnabled(true);            // Chrome://inspect 可远程调试
 ```
 
-**LayerType 策略**：所有频道统一使用 `LAYER_TYPE_HARDWARE`。原因是 CCTV-6 切 ExoPlayer 后 WebView 被隐藏（`GONE`），LayerType 不影响其画面；而其他频道如果用 `LAYER_TYPE_SOFTWARE` 会禁用 WebGL，导致部分播放器（如 CMG WASM）无法渲染。
+**LayerType 策略**：所有频道统一使用 `LAYER_TYPE_HARDWARE`。原因是 CCTV-6 切 ExoPlayer 后 WebView 被隐藏（`GONE`），LayerType 不影响其画面；而其他频道（如广西台 DHYPlayer WebGL 画布及央视频 CMG WASM MSE 1080P 硬解）需要硬件加速渲染，使用 `LAYER_TYPE_SOFTWARE` 会禁用 WebGL 或导致视频黑屏。
 
 #### 5. JavaScript 注入体系
 
@@ -341,18 +342,19 @@ app/src/main/
 
 Most channels load `tv.cctv.com` official live pages in WebView, using the page's built-in HLS.js / HLSP2P player.
 
-CCTV-6 uses the yangshipin desktop page (`yangshipin.cn/tv/home?pid=600108442`). When `shouldInterceptRequest` detects an HLS m3u8 request, it switches to ExoPlayer. This bypasses a WebView `<video>` SurfaceView overlay coordinate bug on Android TV where audio works but video is invisible. ExoPlayer uses `TextureView` rendering, which avoids this issue.
+CCTV-6 uses the yangshipin desktop page (`yangshipin.cn/tv/home?pid=600001802`). When `shouldInterceptRequest` detects an HLS m3u8 request, it switches to ExoPlayer. This bypasses a WebView `<video>` SurfaceView overlay coordinate bug on Android TV where audio works but video is invisible. ExoPlayer uses `TextureView` rendering, which avoids this issue.
 
 **m3u8 stream type detection** (critical logic):
 
 ```
 When shouldInterceptRequest intercepts a .m3u8 URL:
+  if committedGeneration != reqGen or pid mismatch → ignore stale request from previous channel
   if URL contains "_web.m3u8"  → CMG WASM encrypted stream, ExoPlayer can't decode → stay in WebView
   if URL contains "_fhd.m3u8"  → Standard HLS clean stream, ExoPlayer can play → switch to ExoPlayer
-  otherwise                    → treat as clean stream → switch to ExoPlayer
+  other clean yangshipin HLS   → switch to ExoPlayer
 ```
 
-ExoPlayer is only activated when `currentIsYangshipin == true && !exoPlayerActive && !isEncryptedWebM3u8`.
+ExoPlayer is only activated when `currentUseExoOnM3u8 == true && !exoPlayerActive && !isEncryptedWebM3u8 && !isGuangxiStream` with matching committed generation and channel PID.
 
 **ExoPlayer HTTP headers** must match desktop Chrome, otherwise the yangshipin server rejects or returns abnormal streams:
 
@@ -427,7 +429,7 @@ webView.setBackgroundColor(Color.TRANSPARENT);
 WebView.setWebContentsDebuggingEnabled(true);            // Chrome://inspect remote debugging
 ```
 
-**LayerType strategy**: All channels use `LAYER_TYPE_HARDWARE`. CCTV-6 is fine because WebView is hidden (`GONE`) during ExoPlayer playback. Other channels need hardware acceleration for WebGL (used by CMG WASM player). Using `LAYER_TYPE_SOFTWARE` would disable WebGL, causing black screens.
+**LayerType strategy**: All channels use `LAYER_TYPE_HARDWARE`. CCTV-6 is fine because WebView is hidden (`GONE`) during ExoPlayer playback. Other channels (Guangxi DHYPlayer WebGL canvas and Yangshipin CMG WASM MSE 1080P playback) require hardware acceleration; using `LAYER_TYPE_SOFTWARE` disables WebGL and breaks video rendering.
 
 #### 5. JavaScript Injection System
 

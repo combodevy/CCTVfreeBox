@@ -112,15 +112,16 @@ public final class MainActivity extends Activity {
             "  }" +
             "  function fakeClickPlay(){" +
             "    if(!isYsh()||window.__yshClick)return;" +
-            "    window.__yshClick=1;" +
             "    var btns=document.querySelectorAll('.vjs-big-play-button,.cmg-play-btn,.btn-play,.play-btn,[class*=big][class*=play],[class*=vjs][class*=play],.play.play2,.videoFull,.full.full2,.play');" +
+            "    var vs=document.querySelectorAll('video[id^=myvideo],video');" +
+            "    if(btns.length===0&&vs.length===0)return;" +
+            "    window.__yshClick=1;" +
             "    for(var i=0;i<btns.length;i++){" +
             "      try{btns[i].dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}" +
             "      catch(e){try{btns[i].click();}catch(e2){}}" +
             "    }" +
-            "    var vs=document.querySelectorAll('video[id^=myvideo],video');" +
             "    for(var j=0;j<vs.length;j++){" +
-            "      try{vs[j].muted=true;vs[j].play();}catch(e){}" +
+            "      try{vs[j].muted=true;var fp=vs[j].play();if(fp&&fp.catch)fp.catch(function(){});}catch(e){}" +
             "      try{vs[j].dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}catch(e){}" +
             "    }" +
             "  }" +
@@ -185,7 +186,7 @@ public final class MainActivity extends Activity {
             "        vv.style.setProperty('visibility','visible','important');vv.style.setProperty('opacity','1','important');" +
             "        vv.style.setProperty('transform','none','important');vv.style.setProperty('overflow','visible','important');" +
             "        vv.style.setProperty('margin','0','important');vv.style.setProperty('padding','0','important');" +
-            "        if(vv.readyState>=2&&!vv.__cctvRebuildSurface){vv.__cctvRebuildSurface=1;try{vv.pause();vv.play();}catch(err2){}}" +
+            "        if(vv.readyState>=2&&!vv.__cctvRebuildSurface){vv.__cctvRebuildSurface=1;try{vv.pause();var rp=vv.play();if(rp&&rp.catch)rp.catch(function(){});}catch(err2){}}" +
             "      }catch(err){}" +
             "    }" +
             "    var now=Date.now();" +
@@ -283,6 +284,9 @@ public final class MainActivity extends Activity {
     private volatile boolean currentUseExoOnM3u8 = false;
     private volatile boolean exoPlayerActive = false;
     private volatile boolean isDestroyed = false;
+    private volatile boolean stallRetryIssued = false;
+    private int redirectRetryCount = 0;
+    private static final int MAX_REDIRECT_RETRY = 3;
 
     private boolean pausedByLifecycle = false;
 
@@ -290,7 +294,7 @@ public final class MainActivity extends Activity {
     private View customFullscreenView;
     private WebChromeClient.CustomViewCallback customFullscreenCallback;
 
-    private String expectedOfficialUrl;
+    private volatile String expectedOfficialUrl;
 
     // ExoPlayer 原生播放器（CCTV-6）
     private ExoPlayer exoPlayer;
@@ -464,9 +468,24 @@ public final class MainActivity extends Activity {
 
         final int gen = loadGeneration;
         loadingFallbackRunnable = () -> {
-            if (!isDestroyed && gen == loadGeneration && loadingOverlayVisible) {
-                dismissLoadingOverlay(gen, "高清直播");
+            if (isDestroyed || gen != loadGeneration || !loadingOverlayVisible) return;
+            if (committedGeneration != gen) {
+                // 目标频道页面尚未提交，绝不揭开遮罩暴露旧台冻结画面
+                loadingStatusText.setText("信号连接较慢，正在重连官方直播...");
+                loadingFallbackRunnable = () -> {
+                    if (!isDestroyed && gen == loadGeneration && loadingOverlayVisible) {
+                        if (committedGeneration != gen) {
+                            loadingSpinner.setVisibility(View.GONE);
+                            loadingStatusText.setText("信号响应超时，按 ▶ 刷新重试或 ▲▼ 换台");
+                        } else {
+                            dismissLoadingOverlay(gen, "高清直播");
+                        }
+                    }
+                };
+                handler.postDelayed(loadingFallbackRunnable, LOADING_MAX_WAIT_MS);
+                return;
             }
+            dismissLoadingOverlay(gen, "高清直播");
         };
         handler.postDelayed(loadingFallbackRunnable, LOADING_MAX_WAIT_MS);
     }
@@ -549,9 +568,6 @@ public final class MainActivity extends Activity {
 
         webView.setWebChromeClient(new LoggingWebChromeClient(this));
         webView.setWebViewClient(new WebViewClient() {
-            private int redirectRetryCount = 0;
-            private static final int MAX_REDIRECT_RETRY = 3;
-
             private boolean handleOverrideUrlLoading(String url) {
                 if (url == null || "about:blank".equals(url)) return false;
                 if (isMobileYangshipinDomain(url) && expectedOfficialUrl != null
@@ -599,7 +615,7 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 redirectRetryCount = 0;
-                if (isSameChannelOrigin(url, expectedOfficialUrl)) {
+                if (isMatchingChannelPage(url, expectedOfficialUrl)) {
                     committedGeneration = loadGeneration;
                 }
                 updateLoadingProgress(28, "正在解析官方直播页面...");
@@ -642,8 +658,17 @@ public final class MainActivity extends Activity {
                         Log.d(TAG, "忽略切台前旧页面残留 m3u8 (gen=" + reqGen + ", committed=" + committedGeneration + "): " + shortenUrl(url));
                         return null;
                     }
+                    String targetUrl = expectedOfficialUrl;
+                    String targetPid = extractQueryParam(targetUrl, "pid");
+                    String streamPid = extractQueryParam(url, "pid");
+                    if (targetPid != null && streamPid != null && !targetPid.equals(streamPid)) {
+                        Log.d(TAG, "忽略跨频道残留 m3u8 (targetPid=" + targetPid + ", streamPid=" + streamPid + "): " + shortenUrl(url));
+                        return null;
+                    }
+                    boolean isFirstM3u8 = false;
                     if (reqGen == loadGeneration && capturedM3u8Url == null) {
                         capturedM3u8Url = url;
+                        isFirstM3u8 = true;
                         Log.i(TAG, "拦截到 m3u8: " + url);
                         handler.post(() -> {
                             if (!isDestroyed && reqGen == loadGeneration) {
@@ -654,8 +679,15 @@ public final class MainActivity extends Activity {
                     boolean isEncryptedWebM3u8 = url.contains("_web.m3u8");
                     boolean isGuangxiStream = url.contains("liangtv.cn") || url.contains("gxtv.cn");
                     boolean willCallExo = useExo && !exoPlayerActive && !isEncryptedWebM3u8 && !isGuangxiStream;
-                    String streamTag = isEncryptedWebM3u8 ? "CMG加密流(WebView)" : "HLS清流(ExoPlayer)";
-                    Log.i(TAG, "M3U8 " + (willCallExo ? "SWITCH_EXO" : "KEEP_WEBVIEW") + " [" + streamTag + "] " + shortenUrl(url));
+                    String streamTag = isEncryptedWebM3u8
+                            ? "CMG加密流(WebView)"
+                            : (willCallExo ? "HLS清流(ExoPlayer)" : "WebView流");
+                    String m3u8Log = "M3U8 " + (willCallExo ? "SWITCH_EXO" : "KEEP_WEBVIEW") + " [" + streamTag + "] " + shortenUrl(url);
+                    if (isFirstM3u8 || willCallExo) {
+                        Log.i(TAG, m3u8Log);
+                    } else {
+                        Log.d(TAG, m3u8Log);
+                    }
                     if (willCallExo) {
                         final String finalM3u8Url = url;
                         handler.post(() -> {
@@ -777,6 +809,7 @@ public final class MainActivity extends Activity {
         if (m.contains("aegis")) return true;
         if (m.contains("cctv5-trace")) return true;
         if (m.contains("bdns") || m.contains("bdydns")) return true;
+        if (m.contains("requestfullscreen") && m.contains("user gesture")) return true;
         return false;
     }
 
@@ -1229,6 +1262,8 @@ public final class MainActivity extends Activity {
         loadGeneration++;
         capturedM3u8Url = null;
         hlsPlayerInjected = false;
+        stallRetryIssued = false;
+        redirectRetryCount = 0;
         exitCustomFullscreen();
 
         Channel channel = ChannelCatalog.CHANNELS.get(channelIndex);
@@ -1243,7 +1278,7 @@ public final class MainActivity extends Activity {
 
         try {
             webView.evaluateJavascript(
-                    "(function(){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;}catch(e){}}})()",
+                    "(function(){if(window.__cctvAutoFsTimer){clearTimeout(window.__cctvAutoFsTimer);window.__cctvAutoFsTimer=null;}var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;}catch(e){}}})()",
                     null);
             webView.stopLoading();
             webView.setVisibility(View.VISIBLE);
@@ -1363,6 +1398,24 @@ public final class MainActivity extends Activity {
 
     private void doWhiteScreenCheck(int gen, long elapsedMs) {
         if (isDestroyed || gen != loadGeneration || exoPlayerActive) return;
+        if (committedGeneration != gen) {
+            Log.w(TAG, "目标页面尚未提交(" + elapsedMs + "ms, gen=" + gen + ", committed=" + committedGeneration + ")");
+            if (elapsedMs == 5000L && !stallRetryIssued && expectedOfficialUrl != null) {
+                stallRetryIssued = true;
+                Log.w(TAG, "页面加载超时未响应，自动重试 -> " + expectedOfficialUrl);
+                updateLoadingProgress(24, "连接超时，正在重新请求信号...");
+                try {
+                    webView.stopLoading();
+                    if (needsDesktopUA(expectedOfficialUrl)) {
+                        loadYangshipinWithHeaders(expectedOfficialUrl);
+                    } else {
+                        webView.loadUrl(expectedOfficialUrl);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return;
+        }
         final AtomicBoolean callbackFired = new AtomicBoolean(false);
         if (!scheduler.isShutdown()) {
             ScheduledFuture<?> timeoutFuture = scheduler.schedule(() -> {
@@ -2097,7 +2150,7 @@ public final class MainActivity extends Activity {
         }
         numberInputBox.setVisibility(View.VISIBLE);
 
-        // 智能延迟：满 2 位 450ms 即切；1 位且不可能组成有效 2 位数（如 3~9）750ms 即切；否则 1600ms 等第 2 位
+        // 智能延迟：满 2 位 450ms 即切；1 位且不可能组成有效 2 位数（parsed*10 > 频道总数）750ms 即切；否则 1600ms 等第 2 位
         long delayMs;
         if (pendingNumber.length() >= 2) {
             delayMs = 450L;
@@ -2151,19 +2204,65 @@ public final class MainActivity extends Activity {
         return needsDesktopUA(url);
     }
 
-    private static boolean isSameChannelOrigin(String currentUrl, String targetUrl) {
+    private static String extractQueryParam(String url, String key) {
+        if (url == null || key == null) return null;
+        int q = url.indexOf('?');
+        if (q < 0) return null;
+        int hash = url.indexOf('#', q);
+        String query = hash >= 0 ? url.substring(q + 1, hash) : url.substring(q + 1);
+        for (String pair : query.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && key.equals(pair.substring(0, eq))) {
+                return pair.substring(eq + 1);
+            }
+        }
+        return null;
+    }
+
+    private static String extractCctvLiveSlug(String path) {
+        if (path == null) return null;
+        String lc = path.toLowerCase(Locale.ROOT);
+        int idx = lc.indexOf("/live/");
+        if (idx < 0) return null;
+        int start = idx + 6;
+        int end = lc.indexOf('/', start);
+        String slug = end >= 0 ? lc.substring(start, end) : lc.substring(start);
+        return slug.isEmpty() ? null : slug;
+    }
+
+    private static boolean isMatchingChannelPage(String currentUrl, String targetUrl) {
         if (currentUrl == null || targetUrl == null) return false;
         try {
-            String h1 = new URI(currentUrl).getHost();
-            String h2 = new URI(targetUrl).getHost();
+            URI u1 = new URI(currentUrl);
+            URI u2 = new URI(targetUrl);
+            String h1 = u1.getHost();
+            String h2 = u2.getHost();
             if (h1 == null || h2 == null) return false;
             h1 = h1.toLowerCase(Locale.ROOT);
             h2 = h2.toLowerCase(Locale.ROOT);
-            if (h1.equals(h2)) return true;
-            if (h2.endsWith("yangshipin.cn")) return h1.endsWith("yangshipin.cn");
-            if (h2.endsWith("cctv.com")) return h1.endsWith("cctv.com");
-            if (h2.endsWith("gxtv.cn")) return h1.endsWith("gxtv.cn");
-            return false;
+            if (h2.endsWith("yangshipin.cn")) {
+                if (!h1.endsWith("yangshipin.cn") || isMobileYangshipinDomain(currentUrl)) return false;
+                String p2 = extractQueryParam(targetUrl, "pid");
+                String p1 = extractQueryParam(currentUrl, "pid");
+                return p2 == null || p1 == null || p2.equals(p1);
+            }
+            if (h2.endsWith("cctv.com")) {
+                if (!h1.endsWith("cctv.com")) return false;
+                String s1 = extractCctvLiveSlug(u1.getPath());
+                String s2 = extractCctvLiveSlug(u2.getPath());
+                return s1 == null || s2 == null || s1.equals(s2);
+            }
+            if (h2.endsWith("gxtv.cn")) {
+                if (!h1.endsWith("gxtv.cn")) return false;
+                String path1 = u1.getPath();
+                String path2 = u2.getPath();
+                if (path1 != null && path2 != null
+                        && path1.contains("channelivePlay_") && path2.contains("channelivePlay_")) {
+                    return path1.equalsIgnoreCase(path2);
+                }
+                return true;
+            }
+            return h1.equals(h2);
         } catch (Exception ignored) {
             return false;
         }
