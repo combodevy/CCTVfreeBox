@@ -35,14 +35,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import com.google.android.exoplayer2.DefaultRenderersFactory;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.Player;
-import com.google.android.exoplayer2.analytics.AnalyticsListener;
-import com.google.android.exoplayer2.mediacodec.MediaCodecInfo;
-import com.google.android.exoplayer2.mediacodec.MediaCodecSelector;
 import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.source.hls.HlsMediaSource;
 import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
@@ -458,7 +454,7 @@ public final class MainActivity extends Activity {
                 final int reqGen = loadGeneration;
                 final boolean useExo = currentUseExoOnM3u8;
                 String url = request.getUrl().toString();
-                if (url != null && url.contains(".m3u8")) {
+                if (isM3u8Url(url)) {
                     if (reqGen == loadGeneration && capturedM3u8Url == null) {
                         capturedM3u8Url = url;
                         Log.i(TAG, "拦截到 m3u8: " + url);
@@ -709,7 +705,8 @@ public final class MainActivity extends Activity {
                 "    'html,body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;background:#000!important;overflow:hidden!important}'+" +
                 "    '.jiemuguanwang18950_zhibo_ind01,.zhibo19629_ind01,.playingVideo{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important}'+" +
                 "    '.video_left,.video_right_main,.video_flash,.video_box,#player,#player_container,#live_player{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important;border:0!important}'+" +
-                "    '#J_prismPlayer,#prismPlayer,#live_prismPlayer,.prism-player{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important;border:0!important}'+" +
+                "    '#J_prismPlayer,#prismPlayer,#live_prismPlayer,.prism-player,#DivVideo,#player .player-container,#player .coordinator,#dhc-canvas{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:fixed!important;left:0!important;top:0!important;background:#000!important;border:0!important;overflow:visible!important}'+" +
+                "    '#dhc-canvas canvas{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;z-index:999999!important;object-fit:contain!important;background:#000!important}'+" +
                 "    '#play-box,#videoBox,#playBox,.player-wrap,.live-wrap{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important}'+" +
                 "    '#app .container,#app .y-full,#app .y-full-control,#app .y-full-control-btn{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important;border:0!important}'+" +
                 "    '.tv-home,.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,.tv-home-list,.comPadding,#app,'+" +
@@ -723,7 +720,7 @@ public final class MainActivity extends Activity {
                 "    '#player,#player_container,.video_box,.video_flash,.video_left,#J_prismPlayer,#prismPlayer,.prism-player,#cmgPlayer,.CMGPlayer,.ysp-player,.tv-player-wrap,.player-main-wrap,.txp_container,.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,[id^=vodbox],.video-con,.video-js{overflow:visible!important;width:100vw!important;height:100vh!important}'+" +
                 "    '.video_right,.video_btnBar,.bg_top_h_tile,.bg_top_owner,.bg_bottom_h_tile,header,footer,nav,.vspace,.column_wrapper,.nav,.topbar,.sitemap,.shares,'+" +
                 "    '.prism-controlbar,.prism-big-play-btn,.prism-cover,.prism-watermark,.prism-live-tip,.prism-info-panel,.prism-fullscreen-btn,'+" +
-                "    '.header,.channel-list,.channel-detail,.program-list,.live-info,.share-bar,.page-header,.page-footer,.breadcrumb,'+" +
+                "    '.header,.Header,.Live_list,.Live_box .info,#flashContent,.control-bar,.prompter,.channel-list,.channel-detail,.program-list,.live-info,.share-bar,.page-header,.page-footer,.breadcrumb,'+" +
                 "    '.m-navbar,.m-footer,.m-live-detail,.m-program-guide,.m-live-side,.gxtv-header,.gxtv-footer,.m-side-share,'+" +
                 "    '.ysp-header,.ysp-footer,.ysp-login,.ysp-download,.ysp-related,.ysp-program,.ysp-side-nav,.ysp-detail,.ysp-epg,.ysp-recommend,'+" +
                 "    '.app-download-btn,.follow-btn,.attention-btn,.login-bar,.share-box,.recommend-list,.comment-box,.bottom-copyright,'+" +
@@ -825,9 +822,27 @@ public final class MainActivity extends Activity {
                 "    }" +
                 "    var p=document.getElementById('player');" +
                 "    if(p){" +
+                "      p.style.setProperty('display','block','important');" +
                 "      p.style.position='fixed';p.style.left='0';p.style.top='0';" +
                 "      p.style.width='100vw';p.style.height='100vh';" +
                 "      p.style.zIndex='999998';p.style.background='#000';" +
+                "    }" +
+                "    var dhcCanvas=document.querySelector('#dhc-canvas canvas');" +
+                "    if(dhcCanvas){" +
+                "      dhcCanvas.style.setProperty('position','fixed','important');" +
+                "      dhcCanvas.style.setProperty('display','block','important');" +
+                "      dhcCanvas.style.setProperty('visibility','visible','important');" +
+                "      dhcCanvas.style.setProperty('opacity','1','important');" +
+                "      dhcCanvas.style.setProperty('left','0','important');" +
+                "      dhcCanvas.style.setProperty('top','0','important');" +
+                "      dhcCanvas.style.setProperty('width','100vw','important');" +
+                "      dhcCanvas.style.setProperty('height','100vh','important');" +
+                "      dhcCanvas.style.setProperty('z-index','999999','important');" +
+                "      dhcCanvas.style.setProperty('object-fit','contain','important');" +
+                "      dhcCanvas.style.setProperty('background','#000','important');" +
+                "      var fc=document.getElementById('flashContent');if(fc)fc.style.display='none';" +
+                "      var gxtvDecor=document.querySelectorAll('.Header,.Live_list,.Live_box .info,#player .control-bar,#player .prompter');" +
+                "      for(var gi=0;gi<gxtvDecor.length;gi++){gxtvDecor[gi].style.display='none';}" +
                 "    }" +
                 "    var yshContainers=document.querySelectorAll('.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,[id^=vodbox],.video-con,.video-js,.vjs-tech,.vjs-fluid');" +
                 "    for(var yi=0;yi<yshContainers.length;yi++){" +
@@ -861,8 +876,9 @@ public final class MainActivity extends Activity {
                 "    for(var di=0;di<yspDecor.length;di++){yspDecor[di].style.display='none';}" +
                 "    var ifs=document.querySelectorAll('iframe');" +
                 "    for(var fi=0;fi<ifs.length;fi++){ifs[fi].style.display='none';}" +
-                "    if(v){" +
-                "      var node=v.parentNode;" +
+                "    var mediaEl=v||dhcCanvas;" +
+                "    if(mediaEl){" +
+                "      var node=mediaEl.parentNode;" +
                 "      while(node&&node!==document.body&&node!==document.documentElement){" +
                 "        node.style.overflow='visible';" +
                 "        node.style.width='100vw';" +
@@ -872,7 +888,7 @@ public final class MainActivity extends Activity {
                 "      var all=document.querySelectorAll('*');" +
                 "      for(var zi=0;zi<all.length;zi++){" +
                 "        var el=all[zi];" +
-                "        if(el===v||el.contains(v)||v.contains(el))continue;" +
+                "        if(el===mediaEl||el.contains(mediaEl)||mediaEl.contains(el)||el.id==='player'||el.id==='dhc-canvas')continue;" +
                 "        var z=parseInt(window.getComputedStyle(el).zIndex)||0;" +
                 "        if(z>=999990){el.style.display='none';}" +
                 "      }" +
@@ -1150,6 +1166,12 @@ public final class MainActivity extends Activity {
                 "             ' id='+(v.id||'');" +
                 "    var st=v.paused?'PAUSED':((v.videoWidth===0||v.videoHeight===0)?'BLACK_SCREEN':'PLAYING');" +
                 "    return 'OK:'+st+' src='+(v.src||v.currentSrc||'none').substring(0,60)+'|M3U8='+m3u8+'|'+diag;" +
+                "  }" +
+                // 广西台当虹云 DHYPlayer 使用 WebGL <canvas> (#dhc-canvas canvas) 解密渲染，无 <video> 标签
+                "  var dhc=document.querySelector('#dhc-canvas canvas');" +
+                "  if(dhc&&dhc.width>0&&dhc.height>0){" +
+                "    var cr=dhc.getBoundingClientRect();" +
+                "    return 'OK:PLAYING src=dhc-webgl-canvas|M3U8='+m3u8+'|w='+Math.round(cr.width)+' h='+Math.round(cr.height)+' cw='+dhc.width+' ch='+dhc.height;" +
                 "  }" +
                 "  var txt=(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').trim();" +
                 "  var info=[];" +
@@ -1432,47 +1454,8 @@ public final class MainActivity extends Activity {
             exoVideoHeight = 0;
             exoPixelWidthHeightRatio = 1.0f;
 
-            // 广西台 (hlscdn.liangtv.cn) 为多 slice 广电编码流，部分 OMX 硬件/模拟器解码器（如 OMX.qcom.video.decoder.avc）
-            // 只解首个 slice 导致下方大面积绿屏；优先选用 Google 标准软解（c2.android.avc.decoder / OMX.google.h264.decoder）彻底解决。
-            final boolean preferSwVideoDecoder = expectedOfficialUrl != null
-                    && expectedOfficialUrl.toLowerCase(Locale.ROOT).contains("gxtv.cn");
-            DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this);
-            if (preferSwVideoDecoder) {
-                renderersFactory.setMediaCodecSelector((mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
-                    List<MediaCodecInfo> codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
-                            mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
-                    if ("video/avc".equals(mimeType) || "video/hevc".equals(mimeType)) {
-                        List<MediaCodecInfo> c2Sw = new ArrayList<>();
-                        List<MediaCodecInfo> omxGoogle = new ArrayList<>();
-                        List<MediaCodecInfo> others = new ArrayList<>();
-                        for (MediaCodecInfo info : codecs) {
-                            String n = info.name.toLowerCase(Locale.ROOT);
-                            if (n.startsWith("c2.android.")) {
-                                c2Sw.add(info);
-                            } else if (n.startsWith("omx.google.")) {
-                                omxGoogle.add(info);
-                            } else {
-                                others.add(info);
-                            }
-                        }
-                        List<MediaCodecInfo> ordered = new ArrayList<>(codecs.size());
-                        ordered.addAll(c2Sw);
-                        ordered.addAll(omxGoogle);
-                        ordered.addAll(others);
-                        return ordered;
-                    }
-                    return codecs;
-                });
-            }
-
-            exoPlayer = new ExoPlayer.Builder(this, renderersFactory).build();
+            exoPlayer = new ExoPlayer.Builder(this).build();
             exoPlayer.setVolume(1.0f);
-            exoPlayer.addAnalyticsListener(new AnalyticsListener() {
-                @Override
-                public void onVideoDecoderInitialized(EventTime eventTime, String decoderName, long initializedTimestampMs, long initializationDurationMs) {
-                    Log.i(TAG, "[EXOPLAYER_DECODER] video=" + decoderName + " (preferSw=" + preferSwVideoDecoder + ")");
-                }
-            });
             exoPlayer.addListener(new Player.Listener() {
                 private String stateName(int state) {
                     switch (state) {
@@ -1778,14 +1761,23 @@ public final class MainActivity extends Activity {
     /**
      * 需要拦截清流 .m3u8 并切 ExoPlayer 原生播放的站点：
      * - 央视频桌面端 (CCTV-6)：绕过 WebView SurfaceView overlay 有声无画问题
-     * - 广西台 (tv.gxtv.cn)：直接原生播放 1080p 标准 HLS，避免 WebView hls.js 绿屏花屏
+     * 注意：广西台 (tv.gxtv.cn) 使用当虹云 DHYPlayer 解密 source=2 加密流（WebGL #dhc-canvas），
+     * 必须留在 WebView 内由 DHYPlayer 解密播放，不可切 ExoPlayer。
      */
     private boolean needsExoPlayerOnM3u8(String url) {
+        return needsDesktopUA(url);
+    }
+
+    /**
+     * 判断 URL 路径部分是否以 .m3u8 结尾（避免误匹配统计上报 URL 的 query 参数中的 index.m3u8）。
+     */
+    private static boolean isM3u8Url(String url) {
         if (url == null) return false;
-        String lc = url.toLowerCase(Locale.ROOT);
-        if (lc.contains("yangshipin.cn/tv/home") && lc.contains("pid=")) return true;
-        if (lc.contains("gxtv.cn")) return true;
-        return false;
+        int q = url.indexOf('?');
+        String path = q >= 0 ? url.substring(0, q) : url;
+        int h = path.indexOf('#');
+        if (h >= 0) path = path.substring(0, h);
+        return path.toLowerCase(Locale.ROOT).endsWith(".m3u8");
     }
 
     private boolean isOfficialCctvUrl(String url) {
