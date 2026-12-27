@@ -279,6 +279,7 @@ public final class MainActivity extends Activity {
     private volatile String capturedM3u8Url;
     private volatile boolean hlsPlayerInjected;
     private volatile int loadGeneration = 0;
+    private volatile int committedGeneration = 0;
     private volatile boolean currentUseExoOnM3u8 = false;
     private volatile boolean exoPlayerActive = false;
     private volatile boolean isDestroyed = false;
@@ -598,6 +599,9 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 redirectRetryCount = 0;
+                if (isSameChannelOrigin(url, expectedOfficialUrl)) {
+                    committedGeneration = loadGeneration;
+                }
                 updateLoadingProgress(28, "正在解析官方直播页面...");
                 injectDocumentWritePatch(view);
                 injectM3u8Capture(view);
@@ -634,6 +638,10 @@ public final class MainActivity extends Activity {
                 final boolean useExo = currentUseExoOnM3u8;
                 String url = request.getUrl().toString();
                 if (isM3u8Url(url)) {
+                    if (committedGeneration != reqGen) {
+                        Log.d(TAG, "忽略切台前旧页面残留 m3u8 (gen=" + reqGen + ", committed=" + committedGeneration + "): " + shortenUrl(url));
+                        return null;
+                    }
                     if (reqGen == loadGeneration && capturedM3u8Url == null) {
                         capturedM3u8Url = url;
                         Log.i(TAG, "拦截到 m3u8: " + url);
@@ -644,7 +652,8 @@ public final class MainActivity extends Activity {
                         });
                     }
                     boolean isEncryptedWebM3u8 = url.contains("_web.m3u8");
-                    boolean willCallExo = useExo && !exoPlayerActive && !isEncryptedWebM3u8;
+                    boolean isGuangxiStream = url.contains("liangtv.cn") || url.contains("gxtv.cn");
+                    boolean willCallExo = useExo && !exoPlayerActive && !isEncryptedWebM3u8 && !isGuangxiStream;
                     String streamTag = isEncryptedWebM3u8 ? "CMG加密流(WebView)" : "HLS清流(ExoPlayer)";
                     Log.i(TAG, "M3U8 " + (willCallExo ? "SWITCH_EXO" : "KEEP_WEBVIEW") + " [" + streamTag + "] " + shortenUrl(url));
                     if (willCallExo) {
@@ -2140,6 +2149,24 @@ public final class MainActivity extends Activity {
 
     private boolean needsExoPlayerOnM3u8(String url) {
         return needsDesktopUA(url);
+    }
+
+    private static boolean isSameChannelOrigin(String currentUrl, String targetUrl) {
+        if (currentUrl == null || targetUrl == null) return false;
+        try {
+            String h1 = new URI(currentUrl).getHost();
+            String h2 = new URI(targetUrl).getHost();
+            if (h1 == null || h2 == null) return false;
+            h1 = h1.toLowerCase(Locale.ROOT);
+            h2 = h2.toLowerCase(Locale.ROOT);
+            if (h1.equals(h2)) return true;
+            if (h2.endsWith("yangshipin.cn")) return h1.endsWith("yangshipin.cn");
+            if (h2.endsWith("cctv.com")) return h1.endsWith("cctv.com");
+            if (h2.endsWith("gxtv.cn")) return h1.endsWith("gxtv.cn");
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private static boolean isM3u8Url(String url) {
