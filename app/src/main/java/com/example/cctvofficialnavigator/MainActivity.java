@@ -706,7 +706,7 @@ public final class MainActivity extends Activity {
                 "    '.jiemuguanwang18950_zhibo_ind01,.zhibo19629_ind01,.playingVideo{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important}'+" +
                 "    '.video_left,.video_right_main,.video_flash,.video_box,#player,#player_container,#live_player{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important;border:0!important}'+" +
                 "    '#J_prismPlayer,#prismPlayer,#live_prismPlayer,.prism-player,#DivVideo,#player .player-container,#player .coordinator,#dhc-canvas{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:fixed!important;left:0!important;top:0!important;background:#000!important;border:0!important;overflow:visible!important}'+" +
-                "    '#dhc-canvas canvas{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;z-index:999999!important;object-fit:contain!important;background:#000!important}'+" +
+                "    '#dhc-canvas canvas{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;object-fit:contain!important;background:#000!important}'+" +
                 "    '#play-box,#videoBox,#playBox,.player-wrap,.live-wrap{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important}'+" +
                 "    '#app .container,#app .y-full,#app .y-full-control,#app .y-full-control-btn{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important;border:0!important}'+" +
                 "    '.tv-home,.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,.tv-home-list,.comPadding,#app,'+" +
@@ -720,7 +720,7 @@ public final class MainActivity extends Activity {
                 "    '#player,#player_container,.video_box,.video_flash,.video_left,#J_prismPlayer,#prismPlayer,.prism-player,#cmgPlayer,.CMGPlayer,.ysp-player,.tv-player-wrap,.player-main-wrap,.txp_container,.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,[id^=vodbox],.video-con,.video-js{overflow:visible!important;width:100vw!important;height:100vh!important}'+" +
                 "    '.video_right,.video_btnBar,.bg_top_h_tile,.bg_top_owner,.bg_bottom_h_tile,header,footer,nav,.vspace,.column_wrapper,.nav,.topbar,.sitemap,.shares,'+" +
                 "    '.prism-controlbar,.prism-big-play-btn,.prism-cover,.prism-watermark,.prism-live-tip,.prism-info-panel,.prism-fullscreen-btn,'+" +
-                "    '.header,.Header,.Live_list,.Live_box .info,#flashContent,.control-bar,.prompter,.channel-list,.channel-detail,.program-list,.live-info,.share-bar,.page-header,.page-footer,.breadcrumb,'+" +
+                "    '.header,.Header,.Gxntv_nav,.Gxntv_footer,.Live_list,.Live_box .info,#flashContent,.control-bar,.prompter,.channel-list,.channel-detail,.program-list,.live-info,.share-bar,.page-header,.page-footer,.breadcrumb,'+" +
                 "    '.m-navbar,.m-footer,.m-live-detail,.m-program-guide,.m-live-side,.gxtv-header,.gxtv-footer,.m-side-share,'+" +
                 "    '.ysp-header,.ysp-footer,.ysp-login,.ysp-download,.ysp-related,.ysp-program,.ysp-side-nav,.ysp-detail,.ysp-epg,.ysp-recommend,'+" +
                 "    '.app-download-btn,.follow-btn,.attention-btn,.login-bar,.share-box,.recommend-list,.comment-box,.bottom-copyright,'+" +
@@ -837,11 +837,11 @@ public final class MainActivity extends Activity {
                 "      dhcCanvas.style.setProperty('top','0','important');" +
                 "      dhcCanvas.style.setProperty('width','100vw','important');" +
                 "      dhcCanvas.style.setProperty('height','100vh','important');" +
-                "      dhcCanvas.style.setProperty('z-index','999999','important');" +
+                "      dhcCanvas.style.setProperty('z-index','2147483647','important');" +
                 "      dhcCanvas.style.setProperty('object-fit','contain','important');" +
                 "      dhcCanvas.style.setProperty('background','#000','important');" +
                 "      var fc=document.getElementById('flashContent');if(fc)fc.style.display='none';" +
-                "      var gxtvDecor=document.querySelectorAll('.Header,.Live_list,.Live_box .info,#player .control-bar,#player .prompter');" +
+                "      var gxtvDecor=document.querySelectorAll('.Header,.Gxntv_nav,.Gxntv_footer,.Live_list,.Live_box .info,#player .control-bar,#player .prompter');" +
                 "      for(var gi=0;gi<gxtvDecor.length;gi++){gxtvDecor[gi].style.display='none';}" +
                 "    }" +
                 "    var yshContainers=document.querySelectorAll('.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,[id^=vodbox],.video-con,.video-js,.vjs-tech,.vjs-fluid');" +
