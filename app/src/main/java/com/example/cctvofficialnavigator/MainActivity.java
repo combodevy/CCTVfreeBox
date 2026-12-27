@@ -275,6 +275,7 @@ public final class MainActivity extends Activity {
     private final Runnable hideProgressHint = () -> fadeOutView(progressHint, 220L);
     private final Runnable autoHideDrawerRunnable = this::hideChannelList;
     private Runnable loadingFallbackRunnable;
+    private Runnable netErrorRetryRunnable;
 
     private GestureDetector gestureDetector;
 
@@ -296,6 +297,7 @@ public final class MainActivity extends Activity {
     private volatile boolean hlsPlayerInjected;
     private volatile int loadGeneration = 0;
     private volatile int committedGeneration = 0;
+    private volatile int mainFrameErrorGen = 0;
     private volatile boolean currentUseExoOnM3u8 = false;
     private volatile boolean exoPlayerActive = false;
     private volatile boolean isDestroyed = false;
@@ -304,7 +306,7 @@ public final class MainActivity extends Activity {
     private int redirectRetryCount = 0;
     private static final int MAX_REDIRECT_RETRY = 3;
 
-    private boolean pausedByLifecycle = false;
+    private volatile boolean pausedByLifecycle = false;
 
     // HTML5 全屏自定义视图
     private View customFullscreenView;
@@ -505,7 +507,8 @@ public final class MainActivity extends Activity {
             handler.removeCallbacks(loadingFallbackRunnable);
         }
         loadingFallbackRunnable = () -> {
-            if (isDestroyed || gen != loadGeneration || !loadingOverlayVisible) return;
+            if (isDestroyed || pausedByLifecycle || gen != loadGeneration || !loadingOverlayVisible
+                    || mainFrameErrorGen == gen) return;
             if (committedGeneration != gen) {
                 // 目标频道页面尚未提交，绝不揭开遮罩暴露旧台冻结画面
                 loadingStatusText.setText("信号连接较慢，正在重连官方直播...");
@@ -524,7 +527,8 @@ public final class MainActivity extends Activity {
                         "  return 'WAIT';" +
                         "})()",
                         val -> {
-                            if (isDestroyed || gen != loadGeneration || !loadingOverlayVisible) return;
+                            if (isDestroyed || pausedByLifecycle || gen != loadGeneration
+                                    || !loadingOverlayVisible || mainFrameErrorGen == gen) return;
                             String res = decodeJsString(val);
                             if (res != null && (res.startsWith("VIDEO:") || res.startsWith("CANVAS:"))) {
                                 dismissLoadingOverlay(gen, res.contains("1920") ? "1080P 超清直播" : "高清直播");
@@ -534,7 +538,8 @@ public final class MainActivity extends Activity {
                         });
             }
             loadingFallbackRunnable = () -> {
-                if (!isDestroyed && gen == loadGeneration && loadingOverlayVisible) {
+                if (!isDestroyed && !pausedByLifecycle && gen == loadGeneration
+                        && loadingOverlayVisible && mainFrameErrorGen != gen) {
                     loadingSpinner.setVisibility(View.GONE);
                     loadingStatusText.setText("信号响应超时，按 ▶ 刷新重试或 ▲▼ 换台");
                 }
@@ -673,6 +678,11 @@ public final class MainActivity extends Activity {
                     Log.d(TAG, "忽略非目标频道 onPageStarted -> " + shortenUrl(url));
                     return;
                 }
+                mainFrameErrorGen = 0;
+                if (netErrorRetryRunnable != null) {
+                    handler.removeCallbacks(netErrorRetryRunnable);
+                    netErrorRetryRunnable = null;
+                }
                 committedGeneration = loadGeneration;
                 updateLoadingProgress(28, "正在解析官方直播页面...");
                 if (!needsDesktopUA(url)) {
@@ -705,7 +715,14 @@ public final class MainActivity extends Activity {
                     Log.d(TAG, "忽略非目标频道 onPageFinished -> " + shortenUrl(url));
                     return;
                 }
-                committedGeneration = loadGeneration;
+                if (mainFrameErrorGen == loadGeneration) {
+                    Log.d(TAG, "忽略主文档报错后的 onPageFinished -> " + shortenUrl(url));
+                    return;
+                }
+                if (committedGeneration != loadGeneration) {
+                    Log.d(TAG, "忽略未提交/已中止旧加载的 onPageFinished -> " + shortenUrl(url));
+                    return;
+                }
                 updateLoadingProgress(80, "正在缓冲高清画面...");
                 injectAutoFullscreen(view, loadGeneration);
             }
@@ -771,16 +788,52 @@ public final class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
-                if (request != null && request.isForMainFrame() && !exoPlayerActive) {
-                    String msg = "NET_ERR: " + error.getErrorCode() + " " + error.getDescription()
-                            + " URL=" + request.getUrl();
-                    Log.e(TAG, msg);
+                if (request == null || !request.isForMainFrame() || exoPlayerActive || isDestroyed) return;
+                String reqUrl = request.getUrl() != null ? request.getUrl().toString() : null;
+                String desc = error.getDescription() != null ? error.getDescription().toString() : "";
+                if (desc.contains("ERR_ABORTED")) {
+                    Log.d(TAG, "忽略已中止的主文档请求错误: " + desc + " URL=" + shortenUrl(reqUrl));
+                    return;
+                }
+                if (reqUrl != null && expectedOfficialUrl != null && !isMatchingChannelPage(reqUrl, expectedOfficialUrl)) {
+                    Log.d(TAG, "忽略非目标频道主文档错误: " + error.getErrorCode() + " URL=" + shortenUrl(reqUrl));
+                    return;
+                }
+                final int errCode = error.getErrorCode();
+                final int gen = loadGeneration;
+                String msg = "NET_ERR: " + errCode + " " + desc + " URL=" + reqUrl;
+                Log.e(TAG, msg);
+
+                mainFrameErrorGen = gen;
+                committedGeneration = 0;
+                cancelPendingChecks();
+                if (loadingFallbackRunnable != null) {
+                    handler.removeCallbacks(loadingFallbackRunnable);
+                    loadingFallbackRunnable = null;
+                }
+                if (netErrorRetryRunnable != null) {
+                    handler.removeCallbacks(netErrorRetryRunnable);
+                    netErrorRetryRunnable = null;
+                }
+
+                if (autoReloadCount < MAX_AUTO_RELOAD && !pausedByLifecycle && expectedOfficialUrl != null) {
                     if (loadingOverlayVisible) {
-                        loadingSpinner.setVisibility(View.GONE);
-                        loadingStatusText.setText("网络连接失败 (" + error.getErrorCode() + ")，按 ▶ 重试或 ▲▼ 换台");
-                    } else {
-                        showStatusToast("网络加载失败，按 ▶ 刷新重试");
+                        loadingSpinner.setVisibility(View.VISIBLE);
+                        loadingStatusText.setText("网络连接异常 (" + errCode + ")，即将自动重连...");
                     }
+                    netErrorRetryRunnable = () -> {
+                        netErrorRetryRunnable = null;
+                        if (!isDestroyed && !pausedByLifecycle && gen == loadGeneration
+                                && !exoPlayerActive && mainFrameErrorGen == gen) {
+                            triggerChannelAutoRetry(gen, "网络连接异常，正在自动重连...");
+                        }
+                    };
+                    handler.postDelayed(netErrorRetryRunnable, 2500L);
+                } else if (loadingOverlayVisible) {
+                    loadingSpinner.setVisibility(View.GONE);
+                    loadingStatusText.setText("网络连接失败 (" + errCode + ")，按 ▶ 重试或 ▲▼ 换台");
+                } else {
+                    showStatusToast("网络加载失败，按 ▶ 刷新重试");
                 }
             }
 
@@ -1091,10 +1144,13 @@ public final class MainActivity extends Activity {
                 "    var fh=checkFrameHealth(v);" +
                 "    if(fh==='OK'){" +
                 "      v.__cctvGreenCount=0;" +
+                "      v.__cctvFirstGreenAt=0;" +
                 "      notifyReady(v.videoWidth,v.videoHeight);" +
                 "    }else if(fh==='GREEN'){" +
+                "      var nowG=Date.now();" +
+                "      if(!v.__cctvFirstGreenAt)v.__cctvFirstGreenAt=nowG;" +
                 "      v.__cctvGreenCount=(v.__cctvGreenCount||0)+1;" +
-                "      if(v.__cctvGreenCount>=3&&window.__cctvGreenNotified!==__gen){" +
+                "      if(v.__cctvGreenCount>=3&&(nowG-v.__cctvFirstGreenAt>=600)&&window.__cctvGreenNotified!==__gen){" +
                 "        window.__cctvGreenNotified=__gen;" +
                 "        try{if(window.CctvBridge&&window.CctvBridge.onGreenFrameDetected){window.CctvBridge.onGreenFrameDetected(__gen);}}catch(e){}" +
                 "      }" +
@@ -1199,26 +1255,32 @@ public final class MainActivity extends Activity {
                 "        setTimeout(function(){notifyReady(1920,1080);},280);" +
                 "      }" +
                 "    }" +
-                "    var yshContainers=document.querySelectorAll('.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,[id^=vodbox],.video-con,.video-js,.vjs-tech,.vjs-fluid');" +
-                "    for(var yi=0;yi<yshContainers.length;yi++){" +
-                "      var yc=yshContainers[yi];" +
-                "      yc.style.position='absolute';yc.style.left='0';yc.style.top='0';" +
-                "      yc.style.width='100vw';yc.style.height='100vh';" +
-                "      yc.style.zIndex='999998';yc.style.background='#000';" +
-                "      yc.style.margin='0';yc.style.padding='0';yc.style.overflow='visible';" +
+                "    var yshDetached=isYshPage&&!!document.querySelector('body > .video-js, body > .video-con, body > [id^=vodbox]');" +
+                "    if(!yshDetached){" +
+                "      var yshContainers=document.querySelectorAll('.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,[id^=vodbox],.video-con,.video-js,.vjs-tech,.vjs-fluid');" +
+                "      for(var yi=0;yi<yshContainers.length;yi++){" +
+                "        var yc=yshContainers[yi];" +
+                "        if(yc.__cctvStyled)continue;" +
+                "        yc.style.position='absolute';yc.style.left='0';yc.style.top='0';" +
+                "        yc.style.width='100vw';yc.style.height='100vh';" +
+                "        yc.style.zIndex='999998';yc.style.background='#000';" +
+                "        yc.style.margin='0';yc.style.padding='0';yc.style.overflow='visible';" +
+                "      }" +
                 "    }" +
                 "    var vjsDecor=document.querySelectorAll('.vjs-big-play-button,.vjs-poster,.vjs-control-bar,.vjs-loading-spinner,.vjs-error-display,.vjs-modal-dialog,.vjs-text-track-display,.vjs-title-bar');" +
-                "    for(var vj=0;vj<vjsDecor.length;vj++){var d=vjsDecor[vj];d.style.display='none';d.style.visibility='hidden';d.style.opacity='0';}" +
+                "    for(var vj=0;vj<vjsDecor.length;vj++){var d=vjsDecor[vj];if(d.style.display!=='none'){d.style.display='none';d.style.visibility='hidden';d.style.opacity='0';}}" +
                 "    var aliContainers=document.querySelectorAll('#J_prismPlayer,#prismPlayer,#live_prismPlayer,#play-box,#videoBox,#playBox');" +
                 "    for(var ai=0;ai<aliContainers.length;ai++){" +
                 "      var ap=aliContainers[ai];" +
-                "      ap.style.position='fixed';ap.style.left='0';ap.style.top='0';" +
-                "      ap.style.width='100vw';ap.style.height='100vh';" +
-                "      ap.style.zIndex='999998';ap.style.background='#000';" +
-                "      ap.style.margin='0';ap.style.padding='0';" +
+                "      if(ap.style.position!=='fixed'){" +
+                "        ap.style.position='fixed';ap.style.left='0';ap.style.top='0';" +
+                "        ap.style.width='100vw';ap.style.height='100vh';" +
+                "        ap.style.zIndex='999998';ap.style.background='#000';" +
+                "        ap.style.margin='0';ap.style.padding='0';" +
+                "      }" +
                 "    }" +
                 "    var prismDecor=document.querySelectorAll('.prism-controlbar,.prism-big-play-btn,.prism-cover,.prism-watermark,.prism-live-tip,.prism-info-panel,.prism-fullscreen-btn');" +
-                "    for(var pi=0;pi<prismDecor.length;pi++){prismDecor[pi].style.display='none';}" +
+                "    for(var pi=0;pi<prismDecor.length;pi++){if(prismDecor[pi].style.display!=='none')prismDecor[pi].style.display='none';}" +
                 "    var yspDecor=document.querySelectorAll(" +
                 "      '.ysp-header,.ysp-footer,.ysp-login,.ysp-download,.ysp-related,.ysp-program,.ysp-side-nav,.ysp-detail,.ysp-epg,.ysp-recommend,'+" +
                 "      '.app-download-btn,.follow-btn,.attention-btn,.login-bar,.share-box,.program-list,.recommend-list,.comment-box,.bottom-copyright,'+" +
@@ -1228,9 +1290,9 @@ public final class MainActivity extends Activity {
                 "      '.channel-scroll,.channel-tabs-wrapper,.channel-nav-wrap,.channel-nav,'+" +
                 "      '.live-tip,.copyright-bar,.footer-bar,.top-banner,.bottom-banner,.app-promo,'+" +
                 "      '#YSP_HEADER,#YSP_FOOTER,#ysp_download,#ysp_login,#ysp_attention,#ysp_share,#ysp_program,#ysp_related,#ysp_recommend');" +
-                "    for(var di=0;di<yspDecor.length;di++){yspDecor[di].style.display='none';}" +
+                "    for(var di=0;di<yspDecor.length;di++){if(yspDecor[di].style.display!=='none')yspDecor[di].style.display='none';}" +
                 "    var ifs=document.querySelectorAll('iframe');" +
-                "    for(var fi=0;fi<ifs.length;fi++){ifs[fi].style.display='none';}" +
+                "    for(var fi=0;fi<ifs.length;fi++){if(ifs[fi].style.display!=='none')ifs[fi].style.display='none';}" +
                 "    var mediaEl=v||dhcCanvas;" +
                 "    if(mediaEl&&!isYshPage){" +
                 "      var node=mediaEl.parentNode;" +
@@ -1379,6 +1441,9 @@ public final class MainActivity extends Activity {
                 .apply();
 
         loadGeneration++;
+        committedGeneration = 0;
+        mainFrameErrorGen = 0;
+        netErrorRetryRunnable = null;
         capturedM3u8Url = null;
         hlsPlayerInjected = false;
         autoReloadCount = 0;
@@ -1519,7 +1584,7 @@ public final class MainActivity extends Activity {
     }
 
     private void triggerChannelAutoRetry(int gen, String statusMessage) {
-        if (isDestroyed || gen != loadGeneration || exoPlayerActive || expectedOfficialUrl == null) return;
+        if (isDestroyed || pausedByLifecycle || gen != loadGeneration || exoPlayerActive || expectedOfficialUrl == null) return;
         if (autoReloadCount >= MAX_AUTO_RELOAD) return;
         autoReloadCount++;
         final String target = expectedOfficialUrl;
@@ -1527,16 +1592,27 @@ public final class MainActivity extends Activity {
                 + " reason=" + statusMessage + " -> " + target);
 
         committedGeneration = 0;
+        mainFrameErrorGen = 0;
         capturedM3u8Url = null;
         hlsPlayerInjected = false;
         redirectRetryCount = 0;
-
-        if (loadingOverlayVisible) {
-            currentLoadingProgress = 24;
-            loadingProgressBar.setProgress(currentLoadingProgress);
-            loadingSpinner.setVisibility(View.VISIBLE);
-            loadingStatusText.setText(statusMessage);
+        if (netErrorRetryRunnable != null) {
+            handler.removeCallbacks(netErrorRetryRunnable);
+            netErrorRetryRunnable = null;
         }
+
+        // 即使先前已揭幕（如播放中途绿屏/黑屏诊断触发重载），也重新升起遮罩避免暴露原始白屏/黑屏重载
+        Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+        loadingOverlay.animate().cancel();
+        loadingOverlay.setAlpha(1f);
+        loadingOverlay.setVisibility(View.VISIBLE);
+        loadingOverlayVisible = true;
+        loadingChannelBadge.setText(String.format(Locale.ROOT, "CH %02d", getDisplayNumberForIndex(channelIndex)));
+        loadingChannelName.setText(ch.name);
+        currentLoadingProgress = 24;
+        loadingProgressBar.setProgress(currentLoadingProgress);
+        loadingSpinner.setVisibility(View.VISIBLE);
+        loadingStatusText.setText(statusMessage);
 
         try {
             webView.evaluateJavascript(
@@ -1560,10 +1636,12 @@ public final class MainActivity extends Activity {
     }
 
     private void doWhiteScreenCheck(int gen, long elapsedMs) {
-        if (isDestroyed || gen != loadGeneration || exoPlayerActive) return;
+        if (isDestroyed || pausedByLifecycle || gen != loadGeneration || exoPlayerActive) return;
+        if (mainFrameErrorGen == gen) return;
         if (committedGeneration != gen) {
             Log.w(TAG, "目标页面尚未提交(" + elapsedMs + "ms, gen=" + gen + ", committed=" + committedGeneration + ")");
-            if (elapsedMs == 5000L && autoReloadCount < MAX_AUTO_RELOAD && expectedOfficialUrl != null) {
+            if ((elapsedMs == 5000L || elapsedMs == 10000L)
+                    && autoReloadCount < MAX_AUTO_RELOAD && expectedOfficialUrl != null) {
                 triggerChannelAutoRetry(gen, "连接超时，正在重新请求信号...");
             }
             return;
@@ -1642,7 +1720,7 @@ public final class MainActivity extends Activity {
 
         webView.evaluateJavascript(js, value -> {
             callbackFired.set(true);
-            if (isDestroyed || gen != loadGeneration || exoPlayerActive) return;
+            if (isDestroyed || pausedByLifecycle || gen != loadGeneration || exoPlayerActive || mainFrameErrorGen == gen) return;
             String state = decodeJsString(value);
             if (state == null) {
                 Log.w(TAG, "JS_NULL_RETURN_" + (elapsedMs / 1000) + "s");
@@ -1663,14 +1741,17 @@ public final class MainActivity extends Activity {
                 Log.w(TAG, "=== 白屏诊断(" + elapsedMs + "ms) ===\n" + state);
                 boolean isCompleteNoVideo = state.contains("RS=complete") && state.contains("videos=0");
                 boolean isEmptyBody = state.endsWith("BODY=") || state.contains("BODY=\n");
-                if (elapsedMs == 5000L && capturedM3u8Url == null && isCompleteNoVideo
+                boolean isErrorPage = state.contains("URL=chrome-error://");
+                if (isErrorPage && autoReloadCount < MAX_AUTO_RELOAD) {
+                    triggerChannelAutoRetry(gen, "页面加载异常，正在自动重连...");
+                } else if (elapsedMs == 5000L && capturedM3u8Url == null && isCompleteNoVideo
                         && (isEmptyBody || isYangshipin) && autoReloadCount < MAX_AUTO_RELOAD) {
                     triggerChannelAutoRetry(gen, "页面渲染空白，正在自动重载...");
                 } else if (elapsedMs >= 10000L && canFallbackHls) {
                     hlsPlayerInjected = true;
                     injectHlsPlayer(capturedM3u8Url);
-                } else if (elapsedMs >= 10000L && capturedM3u8Url == null && autoReloadCount < MAX_AUTO_RELOAD) {
-                    triggerChannelAutoRetry(gen, "未检测到视频流，正在自动重试...");
+                } else if (elapsedMs >= 10000L && !canFallbackHls && autoReloadCount < MAX_AUTO_RELOAD) {
+                    triggerChannelAutoRetry(gen, "未检测到视频画面，正在自动重试...");
                 }
             } else if (state.contains("GREEN_SCREEN")) {
                 Log.w(TAG, "=== 绿屏诊断(" + elapsedMs + "ms) ===\n" + state);
@@ -1687,35 +1768,36 @@ public final class MainActivity extends Activity {
                 }
             } else if (state.contains("PAUSED")) {
                 Log.i(TAG, "=== 视频暂停重试(" + elapsedMs + "ms) === " + state);
-                webView.evaluateJavascript(
-                        "(function(){" +
-                        "  var v=document.querySelector('video[id^=myvideo]')" +
-                        "     || document.querySelector('.video-js video')" +
-                        "     || document.querySelector('video.video-js')" +
-                        "     || document.getElementById('h5player_player')" +
-                        "     || document.querySelector('video');" +
-                        "  if(!v)return 'no_video';" +
-                        "  var decor=document.querySelectorAll('.vjs-poster,.vjs-big-play-button,.vjs-control-bar,.vjs-loading-spinner,.vjs-error-display,.vjs-modal-dialog');" +
-                        "  for(var i=0;i<decor.length;i++){decor[i].style.display='none';decor[i].style.visibility='hidden';decor[i].style.opacity='0';}" +
-                        "  if(!(v.currentSrc||v.src))return 'no_src_yet';" +
-                        "  var pp=null;if(window.videojs&&v.id){try{pp=window.videojs.getPlayer(v.id);}catch(e){pp=null;}}" +
-                        "  if(!v.__cctvAutoplayStarted){" +
-                        "    v.__cctvAutoplayStarted=true;v.muted=true;" +
-                        "    var p2=pp?pp.play():v.play();if(!(p2&&p2.then))p2=Promise.resolve();" +
-                        "    p2.then(function(){" +
-                        "      setTimeout(function(){try{v.muted=false;}catch(e){}if(pp){try{pp.muted(false);}catch(e2){}}},1200);" +
-                        "      try{if(v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr=v.webkitRequestFullscreen();if(fr&&fr.catch)fr.catch(function(){});}}catch(e){}" +
-                        "    }).catch(function(){" +
-                        "      v.__cctvAutoplayStarted=false;" +
-                        "      var b=document.querySelector('.vjs-big-play-button');if(b){try{b.click();}catch(e2){}}" +
-                        "    });" +
-                        "  }" +
-                        "  return 'attempted_paused_retry';" +
-                        "})()",
-                        null);
                 if (elapsedMs >= 10000L && canFallbackHls) {
                     hlsPlayerInjected = true;
                     injectHlsPlayer(capturedM3u8Url);
+                } else if (elapsedMs >= 10000L && autoReloadCount < MAX_AUTO_RELOAD
+                        && (loadingOverlayVisible || state.contains("src=none") || state.contains("vw=0"))) {
+                    triggerChannelAutoRetry(gen, "播放启动超时，正在自动重连...");
+                } else {
+                    webView.evaluateJavascript(
+                            "(function(){" +
+                            "  var v=document.querySelector('video[id^=myvideo]')" +
+                            "     || document.querySelector('.video-js video')" +
+                            "     || document.querySelector('video.video-js')" +
+                            "     || document.getElementById('h5player_player')" +
+                            "     || document.querySelector('video');" +
+                            "  if(!v)return 'no_video';" +
+                            "  var decor=document.querySelectorAll('.vjs-poster,.vjs-big-play-button,.vjs-control-bar,.vjs-loading-spinner,.vjs-error-display,.vjs-modal-dialog');" +
+                            "  for(var i=0;i<decor.length;i++){decor[i].style.display='none';decor[i].style.visibility='hidden';decor[i].style.opacity='0';}" +
+                            "  if(!(v.currentSrc||v.src))return 'no_src_yet';" +
+                            "  var pp=null;if(window.videojs&&v.id){try{pp=window.videojs.getPlayer(v.id);}catch(e){pp=null;}}" +
+                            "  v.muted=true;" +
+                            "  var p2=pp?pp.play():v.play();if(!(p2&&p2.then))p2=Promise.resolve();" +
+                            "  p2.then(function(){" +
+                            "    setTimeout(function(){try{v.muted=false;}catch(e){}if(pp){try{pp.muted(false);}catch(e2){}}},1200);" +
+                            "    try{if(v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr=v.webkitRequestFullscreen();if(fr&&fr.catch)fr.catch(function(){});}}catch(e){}" +
+                            "  }).catch(function(){" +
+                            "    var b=document.querySelector('.vjs-big-play-button');if(b){try{b.click();}catch(e2){}}" +
+                            "  });" +
+                            "  return 'attempted_paused_retry';" +
+                            "})()",
+                            null);
                 }
             } else {
                 Log.i(TAG, "PLAYING(" + elapsedMs + "ms): " + state);
@@ -1857,6 +1939,14 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         pausedByLifecycle = true;
+        cancelPendingChecks();
+        if (loadingFallbackRunnable != null) {
+            handler.removeCallbacks(loadingFallbackRunnable);
+        }
+        if (netErrorRetryRunnable != null) {
+            handler.removeCallbacks(netErrorRetryRunnable);
+            netErrorRetryRunnable = null;
+        }
         if (exoPlayerActive && exoPlayer != null) {
             try {
                 exoPlayer.pause();
@@ -1887,6 +1977,16 @@ public final class MainActivity extends Activity {
                     webView.resumeTimers();
                     webView.onResume();
                 } catch (Throwable ignored) {
+                }
+                if (loadingOverlayVisible && expectedOfficialUrl != null) {
+                    if (mainFrameErrorGen == loadGeneration) {
+                        if (autoReloadCount < MAX_AUTO_RELOAD) {
+                            triggerChannelAutoRetry(loadGeneration, "正在重新连接官方直播...");
+                        }
+                    } else {
+                        scheduleWhiteScreenCheck();
+                        scheduleLoadingOverlayFallback(loadGeneration);
+                    }
                 }
             }
         }
@@ -2518,6 +2618,8 @@ public final class MainActivity extends Activity {
         public void onProgressChanged(WebView view, int newProgress) {
             super.onProgressChanged(view, newProgress);
             if (activity == null || activity.isDestroyed || activity.exoPlayerActive) return;
+            if (activity.mainFrameErrorGen == activity.loadGeneration
+                    || activity.committedGeneration != activity.loadGeneration) return;
             int mapped = 16 + (newProgress * 64) / 100;
             String label = newProgress < 50 ? "正在连接官方直播信号..."
                     : (newProgress < 90 ? "正在解析播放器组件..." : "正在缓冲高清画面...");
