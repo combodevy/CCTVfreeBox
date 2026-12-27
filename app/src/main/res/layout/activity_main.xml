@@ -3,8 +3,10 @@
     android:id="@+id/root_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000">
+    android:background="#000000"
+    android:keepScreenOn="true">
 
+    <!-- 索引 0：底层 WebView（ExoPlayer TextureView 与 HTML5 全屏 View 均插在索引 1，位于所有 HUD 之下） -->
     <WebView
         android:id="@+id/live_web_view"
         android:layout_width="match_parent"
@@ -12,65 +14,284 @@
         android:focusable="true"
         android:focusableInTouchMode="true" />
 
-    <TextView
-        android:id="@+id/channel_hint"
+    <!-- 精致电视换台加载遮罩：彻底遮住网页加载白屏、默认灰三角与未排版页面，首帧出画后自动丝滑淡出 -->
+    <FrameLayout
+        android:id="@+id/loading_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_loading_scrim"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="visible">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingLeft="32dp"
+            android:paddingRight="32dp">
+
+            <TextView
+                android:id="@+id/loading_channel_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_channel_badge"
+                android:letterSpacing="0.12"
+                android:paddingLeft="14dp"
+                android:paddingTop="4dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="4dp"
+                android:text="CH 01"
+                android:textColor="#FFFBBF24"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/loading_channel_name"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="CCTV-1 综合"
+                android:textColor="#FFFFFFFF"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+
+            <ProgressBar
+                android:id="@+id/loading_progress_bar"
+                style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="240dp"
+                android:layout_height="4dp"
+                android:layout_marginTop="22dp"
+                android:max="100"
+                android:progress="18"
+                android:progressDrawable="@drawable/progress_loading_bar" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ProgressBar
+                    android:id="@+id/loading_spinner"
+                    style="@android:style/Widget.Material.ProgressBar.Small"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:indeterminate="true"
+                    android:indeterminateTint="#FFFBBF24" />
+
+                <TextView
+                    android:id="@+id/loading_status_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="8dp"
+                    android:text="正在连接官方直播信号..."
+                    android:textColor="#B3FFFFFF"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/loading_controls_hint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="28dp"
+            android:letterSpacing="0.04"
+            android:text="▲ ▼ 换台    OK 频道列表    0-9 数字直跳    ◀ 回看上台    ▶ 刷新"
+            android:textColor="#66FFFFFF"
+            android:textSize="12sp" />
+    </FrameLayout>
+
+    <!-- 左上角频道胶囊卡片（换台/恢复时淡入显示，2.5s 自动淡出） -->
+    <LinearLayout
+        android:id="@+id/channel_hint_box"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
         android:layout_margin="24dp"
-        android:background="#B3000000"
-        android:paddingLeft="16dp"
+        android:background="@drawable/bg_hud_pill"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="14dp"
         android:paddingTop="10dp"
-        android:paddingRight="16dp"
+        android:paddingRight="18dp"
         android:paddingBottom="10dp"
-        android:textColor="#FFFFFFFF"
-        android:textSize="20sp"
-        android:visibility="gone" />
+        android:visibility="gone">
 
-    <!-- 进度/状态提示: 右上角小字, 自动消失 -->
+        <TextView
+            android:id="@+id/channel_hint_num"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_channel_badge"
+            android:paddingLeft="9dp"
+            android:paddingTop="3dp"
+            android:paddingRight="9dp"
+            android:paddingBottom="3dp"
+            android:text="01"
+            android:textColor="#FFFBBF24"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="12dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/channel_hint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#FFFFFFFF"
+                android:textSize="19sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/channel_hint_sub"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:text="高清直播"
+                android:textColor="#99FFFFFF"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 右上角状态反馈胶囊（仅用于操作反馈/异常提示，不再闪无意义的 PROGRESS） -->
     <TextView
         android:id="@+id/progress_hint"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
-        android:layout_margin="16dp"
-        android:background="#B3000000"
-        android:maxWidth="320dp"
-        android:paddingLeft="12dp"
-        android:paddingTop="6dp"
-        android:paddingRight="12dp"
-        android:paddingBottom="6dp"
-        android:textColor="#FFFFFFFF"
-        android:textSize="12sp"
+        android:layout_margin="24dp"
+        android:background="@drawable/bg_hud_pill"
+        android:maxWidth="340dp"
+        android:paddingLeft="16dp"
+        android:paddingTop="10dp"
+        android:paddingRight="16dp"
+        android:paddingBottom="10dp"
+        android:textColor="#F2FFFFFF"
+        android:textSize="13sp"
         android:visibility="gone" />
 
-    <!-- 频道列表面板: 左半屏, 纵向列表 -->
-    <ScrollView
-        android:id="@+id/channel_list_scroll"
-        android:layout_width="280dp"
+    <!-- 左侧频道列表抽屉 -->
+    <LinearLayout
+        android:id="@+id/channel_drawer"
+        android:layout_width="320dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:background="#CC000000"
-        android:fillViewport="true"
+        android:background="@drawable/bg_channel_drawer"
+        android:orientation="vertical"
         android:visibility="gone">
 
         <LinearLayout
-            android:id="@+id/channel_list_items"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="8dp" />
-    </ScrollView>
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="20dp"
+            android:paddingTop="20dp"
+            android:paddingRight="20dp"
+            android:paddingBottom="14dp">
 
-    <!-- 数字输入提示: 屏幕中央大字 -->
-    <TextView
-        android:id="@+id/number_input_hint"
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="频道列表"
+                android:textColor="#FFFFFFFF"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/channel_drawer_count"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="共 20 套"
+                android:textColor="#80FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginLeft="16dp"
+            android:layout_marginRight="16dp"
+            android:background="#1FFFFFFF" />
+
+        <ScrollView
+            android:id="@+id/channel_list_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:fillViewport="true"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/channel_list_items"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingLeft="12dp"
+                android:paddingTop="10dp"
+                android:paddingRight="12dp"
+                android:paddingBottom="14dp" />
+        </ScrollView>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginLeft="16dp"
+            android:layout_marginRight="16dp"
+            android:background="#1FFFFFFF" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingLeft="12dp"
+            android:paddingTop="10dp"
+            android:paddingRight="12dp"
+            android:paddingBottom="12dp"
+            android:text="▲▼ 选择   OK 播放   ◀/返回 关闭"
+            android:textColor="#73FFFFFF"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- 屏幕中央数字直跳卡片（实时显示频道名预览，按 OK 立即跳转） -->
+    <LinearLayout
+        android:id="@+id/number_input_box"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:background="#E6000000"
-        android:padding="40dp"
-        android:textColor="#FFFFFFFF"
-        android:textSize="72sp"
-        android:visibility="gone" />
+        android:background="@drawable/bg_number_osd"
+        android:gravity="center_horizontal"
+        android:minWidth="200dp"
+        android:orientation="vertical"
+        android:paddingLeft="36dp"
+        android:paddingTop="22dp"
+        android:paddingRight="36dp"
+        android:paddingBottom="22dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/number_input_hint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="#FFFBBF24"
+            android:textSize="58sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/number_input_preview"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="#D9FFFFFF"
+            android:textSize="15sp" />
+    </LinearLayout>
 </FrameLayout>
