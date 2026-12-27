@@ -113,7 +113,9 @@ public final class MainActivity extends Activity {
             "  }" +
             "  function forceVisibleDetach(){" +
             "    if(!isYsh())return;" +
-            // Step 1: 隐藏 #app（版权页等）及常见遮罩/loading，注意绝不误藏包含 <video> 的祖先容器
+            "    var vs2=document.querySelectorAll('video[id^=myvideo],video');" +
+            // 关键：在 Vue 尚未挂载出 <video> 之前，绝不隐藏 #app 或抽离容器，避免破坏页面初始化
+            "    if(!vs2||vs2.length===0)return;" +
             "    var hideSels=[" +
             "      '#app','.container[data-v-03d5f916]','.y-full-bg','.y-full-control','.y-full-control-btn'," +
             "      '.volume-muted-tip-container','.video-status-tip','.y-player-gift-list','.y-player-danmu'," +
@@ -123,11 +125,11 @@ public final class MainActivity extends Activity {
             "      '[id*=loading]','[id*=spinner]','[id*=mask]','[id*=overlay]'," +
             "      '.progress-bar','.buffer','[class*=buffer]'" +
             "    ];" +
-            // Step 2 先于隐藏执行，确保真实播放器容器已从 #app detach 到 body，避免隐藏 #app 时把 video 藏掉
-            "    var sel=['.video-js','.video-con','[id^=vodbox]','.tv-main-con-l-vid','.tv-main-con-l','.tv-main-con','.tv-main','.tv','.tv-home'];" +
+            // 仅抽离确实包含 <video> 的播放器容器，绝不抽离包含版权页的 .tv-home
+            "    var sel=['.video-js','.video-con','[id^=vodbox]','.tv-main-con-l-vid','.tv-main-con-l'];" +
             "    var el=null;var hitIdx=-1;" +
             "    for(var si=0;si<sel.length;si++){" +
-            "      try{var e=document.querySelector(sel[si]);if(e){el=e;hitIdx=si;break;}}catch(err){}" +
+            "      try{var e=document.querySelector(sel[si]);if(e&&e.querySelector&&e.querySelector('video')){el=e;hitIdx=si;break;}}catch(err){}" +
             "    }" +
             "    if(el){" +
             "      if(el.parentNode&&el.parentNode!==document.body){" +
@@ -159,7 +161,6 @@ public final class MainActivity extends Activity {
             "      }catch(err){}" +
             "    }" +
             // 限频扫描“加载中/Loading”叶子节点（至多每 1 秒一次，且视频正常出画面后跳过）
-            "    var vs2=document.querySelectorAll('video[id^=myvideo],video');" +
             "    var hasPlayingVideo=false;" +
             "    for(var vi=0;vi<vs2.length;vi++){" +
             "      try{" +
@@ -241,7 +242,7 @@ public final class MainActivity extends Activity {
     private volatile String capturedM3u8Url;
     private volatile boolean hlsPlayerInjected;
     private volatile int loadGeneration = 0;
-    private volatile boolean currentIsYangshipin = false;
+    private volatile boolean currentUseExoOnM3u8 = false;
     private volatile boolean exoPlayerActive = false;
     private volatile boolean isDestroyed = false;
 
@@ -451,7 +452,7 @@ public final class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 if (isDestroyed || request == null || request.getUrl() == null) return null;
                 final int reqGen = loadGeneration;
-                final boolean isYsh = currentIsYangshipin;
+                final boolean useExo = currentUseExoOnM3u8;
                 String url = request.getUrl().toString();
                 if (url != null && url.contains(".m3u8")) {
                     if (reqGen == loadGeneration && capturedM3u8Url == null) {
@@ -459,20 +460,20 @@ public final class MainActivity extends Activity {
                         Log.i(TAG, "拦截到 m3u8: " + url);
                     }
                     boolean isEncryptedWebM3u8 = url.contains("_web.m3u8");
-                    boolean willCallExo = isYsh && !exoPlayerActive && !isEncryptedWebM3u8;
+                    boolean willCallExo = useExo && !exoPlayerActive && !isEncryptedWebM3u8;
                     String streamTag = isEncryptedWebM3u8 ? "CMG加密流(WebView)" : "HLS清流(ExoPlayer)";
                     Log.i(TAG, "M3U8 " + (willCallExo ? "SWITCH_EXO" : "KEEP_WEBVIEW") + " [" + streamTag + "] " + shortenUrl(url));
                     if (willCallExo) {
                         final String finalM3u8Url = url;
                         handler.post(() -> {
-                            if (isDestroyed || reqGen != loadGeneration || exoPlayerActive || !currentIsYangshipin) {
+                            if (isDestroyed || reqGen != loadGeneration || exoPlayerActive || !currentUseExoOnM3u8) {
                                 return;
                             }
                             try {
                                 webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                             } catch (Throwable ignored) {
                             }
-                            playYangshipinWithExoPlayer(finalM3u8Url);
+                            playHlsWithExoPlayer(finalM3u8Url);
                         });
                     }
                 }
@@ -795,7 +796,7 @@ public final class MainActivity extends Activity {
                 "              try{v.muted=false;}catch(e){}" +
                 "              if(v.__cctvVjsPlayer){try{v.__cctvVjsPlayer.muted(false);}catch(e){}}" +
                 "            },2000);" +
-                "            try{if(v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;v.webkitRequestFullscreen();}}catch(e){}" +
+                "            try{if(v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr=v.webkitRequestFullscreen();if(fr&&fr.catch)fr.catch(function(){});}}catch(e){}" +
                 "          }).catch(function(){" +
                 "            v.__cctvAutoplayStarted=false;" +
                 "            var b=document.querySelector('.vjs-big-play-button');" +
@@ -803,7 +804,7 @@ public final class MainActivity extends Activity {
                 "          });" +
                 "        }" +
                 "      }catch(e){}" +
-                "      try{if(!v.paused&&v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;v.webkitRequestFullscreen();}}catch(e){}" +
+                "      try{if(!v.paused&&v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr2=v.webkitRequestFullscreen();if(fr2&&fr2.catch)fr2.catch(function(){});}}catch(e){}" +
                 "      v.style.position='fixed';" +
                 "      v.style.display='block';" +
                 "      v.style.visibility='visible';" +
@@ -991,7 +992,7 @@ public final class MainActivity extends Activity {
         expectedOfficialUrl = channel.officialUrl;
 
         final boolean useDesktop = needsDesktopUA(channel.officialUrl);
-        currentIsYangshipin = useDesktop;
+        currentUseExoOnM3u8 = needsExoPlayerOnM3u8(channel.officialUrl);
         releaseExoPlayer();
 
         try {
@@ -1206,7 +1207,7 @@ public final class MainActivity extends Activity {
                         "    var p2=pp?pp.play():v.play();if(!(p2&&p2.then))p2=Promise.resolve();" +
                         "    p2.then(function(){" +
                         "      setTimeout(function(){try{v.muted=false;}catch(e){}if(pp){try{pp.muted(false);}catch(e2){}}},2000);" +
-                        "      try{if(v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;v.webkitRequestFullscreen();}}catch(e){}" +
+                        "      try{if(v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr=v.webkitRequestFullscreen();if(fr&&fr.catch)fr.catch(function(){});}}catch(e){}" +
                         "    }).catch(function(){" +
                         "      v.__cctvAutoplayStarted=false;" +
                         "      var b=document.querySelector('.vjs-big-play-button');if(b){try{b.click();}catch(e2){}}" +
@@ -1384,10 +1385,10 @@ public final class MainActivity extends Activity {
         exoPlayerView.setLayoutParams(lp);
     }
 
-    private void playYangshipinWithExoPlayer(String m3u8Url) {
+    private void playHlsWithExoPlayer(String m3u8Url) {
         if (isDestroyed || m3u8Url == null || m3u8Url.isEmpty()) return;
         if (exoPlayerActive || exoPlayer != null) return;
-        if (!currentIsYangshipin || rootContainer == null) return;
+        if (!currentUseExoOnM3u8 || rootContainer == null) return;
 
         try {
             // 先置位，避免下方 loadUrl("about:blank") 触发 WebView 注入或重定向逻辑
@@ -1402,9 +1403,19 @@ public final class MainActivity extends Activity {
             progressHint.setVisibility(View.GONE);
             Log.i(TAG, "[EXOPLAYER_START] 切原生播放 m3u8=" + m3u8Url);
 
+            String origin = "https://www.yangshipin.cn";
+            try {
+                if (expectedOfficialUrl != null) {
+                    URI u = new URI(expectedOfficialUrl);
+                    if (u.getScheme() != null && u.getHost() != null) {
+                        origin = u.getScheme() + "://" + u.getHost();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
             Map<String, String> exoHeaders = new HashMap<>();
-            exoHeaders.put("Referer", "https://www.yangshipin.cn/");
-            exoHeaders.put("Origin", "https://www.yangshipin.cn");
+            exoHeaders.put("Referer", origin + "/");
+            exoHeaders.put("Origin", origin);
             exoHeaders.put("Accept", "*/*");
             exoHeaders.put("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
             DefaultHttpDataSource.Factory httpDsFactory = new DefaultHttpDataSource.Factory()
@@ -1719,6 +1730,19 @@ public final class MainActivity extends Activity {
         if (url == null) return false;
         String lc = url.toLowerCase(Locale.ROOT);
         return lc.contains("yangshipin.cn/tv/home") && lc.contains("pid=");
+    }
+
+    /**
+     * 需要拦截清流 .m3u8 并切 ExoPlayer 原生播放的站点：
+     * - 央视频桌面端 (CCTV-6)：绕过 WebView SurfaceView overlay 有声无画问题
+     * - 广西台 (tv.gxtv.cn)：直接原生播放 1080p 标准 HLS，避免 WebView hls.js 绿屏花屏
+     */
+    private boolean needsExoPlayerOnM3u8(String url) {
+        if (url == null) return false;
+        String lc = url.toLowerCase(Locale.ROOT);
+        if (lc.contains("yangshipin.cn/tv/home") && lc.contains("pid=")) return true;
+        if (lc.contains("gxtv.cn")) return true;
+        return false;
     }
 
     private boolean isOfficialCctvUrl(String url) {
