@@ -35,10 +35,14 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.google.android.exoplayer2.DefaultRenderersFactory;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.Player;
+import com.google.android.exoplayer2.analytics.AnalyticsListener;
+import com.google.android.exoplayer2.mediacodec.MediaCodecInfo;
+import com.google.android.exoplayer2.mediacodec.MediaCodecSelector;
 import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.source.hls.HlsMediaSource;
 import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
@@ -1428,8 +1432,47 @@ public final class MainActivity extends Activity {
             exoVideoHeight = 0;
             exoPixelWidthHeightRatio = 1.0f;
 
-            exoPlayer = new ExoPlayer.Builder(this).build();
+            // 广西台 (hlscdn.liangtv.cn) 为多 slice 广电编码流，部分 OMX 硬件/模拟器解码器（如 OMX.qcom.video.decoder.avc）
+            // 只解首个 slice 导致下方大面积绿屏；优先选用 Google 标准软解（c2.android.avc.decoder / OMX.google.h264.decoder）彻底解决。
+            final boolean preferSwVideoDecoder = expectedOfficialUrl != null
+                    && expectedOfficialUrl.toLowerCase(Locale.ROOT).contains("gxtv.cn");
+            DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this);
+            if (preferSwVideoDecoder) {
+                renderersFactory.setMediaCodecSelector((mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+                    List<MediaCodecInfo> codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                            mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+                    if ("video/avc".equals(mimeType) || "video/hevc".equals(mimeType)) {
+                        List<MediaCodecInfo> c2Sw = new ArrayList<>();
+                        List<MediaCodecInfo> omxGoogle = new ArrayList<>();
+                        List<MediaCodecInfo> others = new ArrayList<>();
+                        for (MediaCodecInfo info : codecs) {
+                            String n = info.name.toLowerCase(Locale.ROOT);
+                            if (n.startsWith("c2.android.")) {
+                                c2Sw.add(info);
+                            } else if (n.startsWith("omx.google.")) {
+                                omxGoogle.add(info);
+                            } else {
+                                others.add(info);
+                            }
+                        }
+                        List<MediaCodecInfo> ordered = new ArrayList<>(codecs.size());
+                        ordered.addAll(c2Sw);
+                        ordered.addAll(omxGoogle);
+                        ordered.addAll(others);
+                        return ordered;
+                    }
+                    return codecs;
+                });
+            }
+
+            exoPlayer = new ExoPlayer.Builder(this, renderersFactory).build();
             exoPlayer.setVolume(1.0f);
+            exoPlayer.addAnalyticsListener(new AnalyticsListener() {
+                @Override
+                public void onVideoDecoderInitialized(EventTime eventTime, String decoderName, long initializedTimestampMs, long initializationDurationMs) {
+                    Log.i(TAG, "[EXOPLAYER_DECODER] video=" + decoderName + " (preferSw=" + preferSwVideoDecoder + ")");
+                }
+            });
             exoPlayer.addListener(new Player.Listener() {
                 private String stateName(int state) {
                     switch (state) {
