@@ -973,7 +973,14 @@ public final class MainActivity extends Activity {
                 "        v.addEventListener('timeupdate',onFrame);" +
                 "        v.addEventListener('loadeddata',onFrame);" +
                 "      }" +
-                "      if(!v.paused&&v.videoWidth>0&&v.readyState>=2){notifyReady(v.videoWidth,v.videoHeight);}" +
+                "      if(!v.paused&&v.videoWidth>0&&v.readyState>=2){" +
+                "        notifyReady(v.videoWidth,v.videoHeight);" +
+                "        if(v.muted&&!v.__cctvUnmutedOnce){" +
+                "          v.__cctvUnmutedOnce=true;" +
+                "          try{v.muted=false;v.volume=1;}catch(e){}" +
+                "          if(v.__cctvVjsPlayer){try{v.__cctvVjsPlayer.muted(false);}catch(e){}}" +
+                "        }" +
+                "      }" +
                 "      try{" +
                 "        if(v.paused&&!v.__cctvAutoplayStarted){" +
                 "          v.__cctvAutoplayStarted=true;" +
@@ -1226,6 +1233,9 @@ public final class MainActivity extends Activity {
         showLoadingOverlay(channel, getDisplayNumberForIndex(channelIndex));
 
         try {
+            webView.evaluateJavascript(
+                    "(function(){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;}catch(e){}}})()",
+                    null);
             webView.stopLoading();
             webView.setVisibility(View.VISIBLE);
             webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
@@ -1413,15 +1423,18 @@ public final class MainActivity extends Activity {
                     Log.i(TAG, "从 JS hook 获取到 m3u8: " + jsM3u8);
                 }
             }
+            boolean canFallbackHls = capturedM3u8Url != null
+                    && !capturedM3u8Url.contains("_web.m3u8")
+                    && !hlsPlayerInjected;
             if (state.startsWith("NO_VIDEO")) {
                 Log.w(TAG, "=== 白屏诊断(" + elapsedMs + "ms) ===\n" + state);
-                if (elapsedMs >= 10000 && capturedM3u8Url != null && !hlsPlayerInjected) {
+                if (elapsedMs >= 10000 && canFallbackHls) {
                     hlsPlayerInjected = true;
                     injectHlsPlayer(capturedM3u8Url);
                 }
             } else if (state.contains("BLACK_SCREEN")) {
                 Log.w(TAG, "=== 有声音无画面(" + elapsedMs + "ms) ===\n" + state);
-                if (elapsedMs >= 10000 && capturedM3u8Url != null && !hlsPlayerInjected) {
+                if (elapsedMs >= 10000 && canFallbackHls) {
                     hlsPlayerInjected = true;
                     injectHlsPlayer(capturedM3u8Url);
                 }
@@ -1452,7 +1465,7 @@ public final class MainActivity extends Activity {
                         "  return 'attempted_paused_retry';" +
                         "})()",
                         null);
-                if (elapsedMs >= 10000 && capturedM3u8Url != null && !hlsPlayerInjected) {
+                if (elapsedMs >= 10000 && canFallbackHls) {
                     hlsPlayerInjected = true;
                     injectHlsPlayer(capturedM3u8Url);
                 }
@@ -1872,6 +1885,10 @@ public final class MainActivity extends Activity {
         int end = start;
         while (end < name.length() && Character.isDigit(name.charAt(end))) end++;
         if (end == start) return 999;
+        // 避免将 CCTV-4K / CCTV-8K 误解析为 4 / 8 号频道而插入 CCTV-4 / CCTV-8 位置
+        if (end < name.length() && (name.charAt(end) == 'K' || name.charAt(end) == 'k')) {
+            return 999;
+        }
         try {
             return Integer.parseInt(name.substring(start, end));
         } catch (NumberFormatException e) {

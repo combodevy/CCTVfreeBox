@@ -13,22 +13,24 @@ Android TV 应用，通过 WebView 加载央视官方直播页面观看电视节
 
 ### 频道列表
 
-共 20 个频道，定义在 [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java)，按频道号排序：
+共 34 个频道，定义在 [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java)，按频道号排序：
 
 | 频道 | 来源 | 播放方式 | UA 策略 |
 |------|------|----------|---------|
-| CCTV-1 综合 | tv.cctv.com | WebView | 移动 UA |
-| CCTV-2 财经 | tv.cctv.com | WebView | 移动 UA |
+| CCTV-1 综合、CCTV-2 财经 | tv.cctv.com | WebView | 移动 UA |
+| CCTV-3 综艺 | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
 | CCTV-4 中文国际（亚/欧/美） | tv.cctv.com | WebView | 移动 UA |
-| CCTV-5 体育 | tv.cctv.com | WebView | 移动 UA |
-| CCTV-5+ 体育赛事 | tv.cctv.com | WebView | 移动 UA |
+| CCTV-5 体育、CCTV-5+ 体育赛事 | tv.cctv.com | WebView | 移动 UA |
 | CCTV-6 电影 | yangshipin.cn | ExoPlayer | 桌面 UA |
 | CCTV-7 国防军事 | tv.cctv.com | WebView | 移动 UA |
+| CCTV-8 电视剧 | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
 | CCTV-9~17 | tv.cctv.com | WebView | 移动 UA |
-| 广西新闻频道 | tv.gxtv.cn | WebView | 移动 UA |
-| 广西卫视 | tv.gxtv.cn | WebView | 移动 UA |
+| CCTV-16(4K)、CCTV-4K、CCTV-8K | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
+| CCTV 风云/第一/怀旧剧场（限免） | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
+| CGTN 英语/法/俄/阿/西/外语纪录 | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
+| 广西新闻频道、广西卫视 | tv.gxtv.cn | WebView (DHYPlayer WebGL) | 移动 UA |
 
-> CCTV-3/8 因央视频页面使用 CMG WASM 加密流（`_web.m3u8`），ExoPlayer 无法解码，WebView 也无法正常渲染，暂未收录。
+> 央视频上其余 10 个 VIP 付费频道（世界地理、风云音乐、兵器科技、风云足球、高尔夫·网球、女性时尚、央视文化精品、央视台球、电视指南、卫生健康）在服务端强制校验 VIP 登录态（`code=25` 无登录信息），未收录。
 
 ### 技术栈
 
@@ -287,22 +289,24 @@ Android TV app for watching CCTV live channels via official web pages. CCTV-6 us
 
 ### Channel List
 
-20 channels defined in [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java), sorted by channel number:
+34 channels defined in [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java), sorted by channel number:
 
 | Channel | Source | Player | UA Strategy |
 |---------|--------|--------|-------------|
-| CCTV-1 News | tv.cctv.com | WebView | Mobile UA |
-| CCTV-2 Finance | tv.cctv.com | WebView | Mobile UA |
+| CCTV-1, CCTV-2 | tv.cctv.com | WebView | Mobile UA |
+| CCTV-3 Variety | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
 | CCTV-4 International (Asia/Europe/America) | tv.cctv.com | WebView | Mobile UA |
-| CCTV-5 Sports | tv.cctv.com | WebView | Mobile UA |
-| CCTV-5+ Sports Events | tv.cctv.com | WebView | Mobile UA |
+| CCTV-5 Sports, CCTV-5+ | tv.cctv.com | WebView | Mobile UA |
 | CCTV-6 Movies | yangshipin.cn | ExoPlayer | Desktop UA |
 | CCTV-7 Defense | tv.cctv.com | WebView | Mobile UA |
+| CCTV-8 Drama | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
 | CCTV-9~17 | tv.cctv.com | WebView | Mobile UA |
-| Guangxi News | tv.gxtv.cn | WebView | Mobile UA |
-| Guangxi Satellite | tv.gxtv.cn | WebView | Mobile UA |
+| CCTV-16(4K), CCTV-4K, CCTV-8K | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
+| CCTV Theater Channels (Free Limited) x3 | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
+| CGTN (EN/FR/RU/AR/ES/Doc) x6 | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
+| Guangxi News & Satellite | tv.gxtv.cn | WebView (DHYPlayer WebGL) | Mobile UA |
 
-> CCTV-3/8 are excluded because their yangshipin pages use CMG WASM encrypted streams (`_web.m3u8`) that neither ExoPlayer nor WebView can properly decode/render.
+> The remaining 10 paid VIP channels on yangshipin require server-side VIP authentication (`code=25`) and are excluded.
 
 ### Tech Stack
 
