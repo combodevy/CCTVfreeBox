@@ -4,6 +4,14 @@
 
 [实时频道状态面板](https://cctvfreebox-status.pages.dev) | [中文](#中文) | [English](#english)
 
+<a href="https://cctvfreebox-status.pages.dev">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://cctvfreebox-status.pages.dev/api/status-card.svg?theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://cctvfreebox-status.pages.dev/api/status-card.svg?theme=light" />
+    <img alt="CCTVfreeBox 实时频道状态" src="https://cctvfreebox-status.pages.dev/api/status-card.svg?theme=light" width="100%" />
+  </picture>
+</a>
+
 ---
 
 ## 中文

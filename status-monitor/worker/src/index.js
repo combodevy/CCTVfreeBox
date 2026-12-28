@@ -95,6 +95,182 @@ function renderBadgeSvg(label, value, color) {
 </svg>`;
 }
 
+function fmtBjTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts + 8 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} CST`;
+}
+
+function renderStatusCardSvg(rawSnap, theme = "light") {
+  const dark = theme === "dark";
+  const pal = dark
+    ? {
+        bg: "#0d1117",
+        card: "#161b22",
+        border: "#30363d",
+        divider: "#21262d",
+        text: "#e6edf3",
+        sub: "#8b949e",
+        muted: "#6e7681",
+        pillBg: "#21262d",
+        barEmpty: "#21262d",
+        ok: "#22c55e",
+        warn: "#f59e0b",
+        down: "#ef4444",
+        issueBg: "#2b1d12",
+        issueBorder: "#6b3e16",
+        issueText: "#fbbf24",
+      }
+    : {
+        bg: "#ffffff",
+        card: "#f9fafb",
+        border: "#e5e7eb",
+        divider: "#f1f5f9",
+        text: "#111827",
+        sub: "#4b5563",
+        muted: "#9ca3af",
+        pillBg: "#f3f4f6",
+        barEmpty: "#e5e7eb",
+        ok: "#16a34a",
+        warn: "#d97706",
+        down: "#dc2626",
+        issueBg: "#fffbeb",
+        issueBorder: "#fde68a",
+        issueText: "#b45309",
+      };
+
+  const font = "-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif";
+  const W = 840;
+  const latest = rawSnap?.latest;
+  const history = Array.isArray(rawSnap?.history) ? rawSnap.history.slice(-24) : [];
+
+  if (!latest || !Array.isArray(latest.channels)) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="96" viewBox="0 0 ${W} 96">
+  <rect x="0.5" y="0.5" width="${W - 1}" height="95" rx="10" fill="${pal.bg}" stroke="${pal.border}"/>
+  <circle cx="28" cy="48" r="5" fill="${pal.warn}"/>
+  <text x="44" y="53" font-family="${font}" font-size="15" font-weight="600" fill="${pal.text}">等待中国大陆节点上报首份检测数据...</text>
+</svg>`;
+  }
+
+  const sum = latest.summary || { total: 0, ok: 0, degraded: 0, down: 0 };
+  const dotColor = sum.down > 0 ? pal.down : sum.degraded > 0 ? pal.warn : pal.ok;
+  const headline =
+    sum.down === 0 && sum.degraded === 0
+      ? `全部 ${sum.total} 个官方频道正常`
+      : sum.down === 0
+      ? `${sum.ok} 个频道正常，${sum.degraded} 个受限或偏慢`
+      : `${sum.down} 个频道异常，${sum.ok} 个正常`;
+
+  const region = String(latest.probeRegion || "国内节点").replace(/^中国\s*/, "");
+  const timeStr = fmtBjTime(latest.checkedAt);
+
+  // Category counts
+  const catOrder = ["央视", "卫视", "地方"];
+  const catStats = catOrder.map((cat) => {
+    const arr = latest.channels.filter((c) => c.category === cat);
+    const ok = arr.filter((c) => c.status === "ok").length;
+    return { cat, ok, total: arr.length };
+  });
+
+  // Platform counts (up to 9)
+  const platMap = new Map();
+  for (const ch of latest.channels) {
+    const cur = platMap.get(ch.platform) || { name: ch.platform, ok: 0, degraded: 0, down: 0, total: 0, latSum: 0 };
+    cur.total += 1;
+    if (ch.status === "ok") cur.ok += 1;
+    else if (ch.status === "degraded") cur.degraded += 1;
+    else cur.down += 1;
+    cur.latSum += Number(ch.latencyMs) || 0;
+    platMap.set(ch.platform, cur);
+  }
+  const plats = Array.from(platMap.values()).slice(0, 9);
+  const platRows = Math.ceil(plats.length / 3);
+
+  const issues = latest.channels.filter((c) => c.status !== "ok");
+  const hasIssues = issues.length > 0;
+
+  const gridTop = 94;
+  const rowH = 34;
+  const gridH = platRows * rowH;
+  const historyTop = gridTop + gridH + 16;
+  const issueTop = historyTop + 42;
+  const H = hasIssues ? issueTop + 44 : historyTop + 44;
+
+  // Category pills on top-right
+  let catPillsSvg = "";
+  let px = W - 24;
+  for (let i = catStats.length - 1; i >= 0; i--) {
+    const cs = catStats[i];
+    const label = `${cs.cat} ${cs.ok}/${cs.total}`;
+    const pw = 92;
+    px -= pw;
+    catPillsSvg += `
+    <rect x="${px}" y="22" width="${pw}" height="26" rx="6" fill="${pal.pillBg}"/>
+    <text x="${px + pw / 2}" y="39" text-anchor="middle" font-family="${font}" font-size="12" font-weight="500" fill="${pal.text}">${escapeXml(label)}</text>`;
+    px -= 8;
+  }
+
+  // Platform 3-column grid
+  let platSvg = "";
+  plats.forEach((p, idx) => {
+    const col = idx % 3;
+    const row = Math.floor(idx / 3);
+    const x = 24 + col * 270;
+    const y = gridTop + row * rowH;
+    const c = p.down > 0 ? pal.down : p.degraded > 0 ? pal.warn : pal.ok;
+    const avgLat = p.total ? Math.round(p.latSum / p.total) : 0;
+    platSvg += `
+    <rect x="${x}" y="${y}" width="252" height="26" rx="6" fill="${pal.card}" stroke="${pal.border}"/>
+    <circle cx="${x + 14}" cy="${y + 13}" r="3.5" fill="${c}"/>
+    <text x="${x + 25}" y="${y + 17}" font-family="${font}" font-size="12.5" font-weight="500" fill="${pal.text}">${escapeXml(p.name)}</text>
+    <text x="${x + 240}" y="${y + 17}" text-anchor="end" font-family="${font}" font-size="11.5" fill="${pal.sub}">${p.ok}/${p.total}  ${avgLat}ms</text>`;
+  });
+
+  // 24-slot history uptime bar
+  let barsSvg = "";
+  const barStartX = 196;
+  const barW = 14;
+  const barGap = 4;
+  for (let i = 0; i < 24; i++) {
+    const offset = history.length - 24 + i;
+    let fill = pal.barEmpty;
+    if (offset >= 0) {
+      const pt = history[offset];
+      fill = pt.down > 0 ? pal.down : pt.degraded > 0 ? pal.warn : pal.ok;
+    }
+    barsSvg += `<rect x="${barStartX + i * (barW + barGap)}" y="${historyTop + 2}" width="${barW}" height="14" rx="2.5" fill="${fill}"/>`;
+  }
+
+  // Optional issues strip
+  let issueSvg = "";
+  if (hasIssues) {
+    const names = issues
+      .slice(0, 5)
+      .map((c) => `${c.name}(${c.status === "degraded" ? "受限" : "异常"})`)
+      .join("、");
+    const suffix = issues.length > 5 ? ` 等 ${issues.length} 个频道` : "";
+    issueSvg = `
+    <rect x="24" y="${issueTop}" width="${W - 48}" height="28" rx="6" fill="${pal.issueBg}" stroke="${pal.issueBorder}"/>
+    <text x="36" y="${issueTop + 18}" font-family="${font}" font-size="12" fill="${pal.issueText}">当前异常或受限：${escapeXml(names + suffix)}</text>`;
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeXml(headline)}">
+  <rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="10" fill="${pal.bg}" stroke="${pal.border}"/>
+  <circle cx="32" cy="34" r="5.5" fill="${dotColor}"/>
+  <text x="48" y="39" font-family="${font}" font-size="16" font-weight="600" fill="${pal.text}">${escapeXml(headline)}</text>
+  <text x="48" y="61" font-family="${font}" font-size="12" fill="${pal.sub}">检测节点 ${escapeXml(region)}    更新时间 ${escapeXml(timeStr)}</text>
+  ${catPillsSvg}
+  <line x1="24" y1="78" x2="${W - 24}" y2="78" stroke="${pal.divider}"/>
+  ${platSvg}
+  <line x1="24" y1="${historyTop - 10}" x2="${W - 24}" y2="${historyTop - 10}" stroke="${pal.divider}"/>
+  <text x="24" y="${historyTop + 14}" font-family="${font}" font-size="12" fill="${pal.sub}">近期巡检（15分钟/次）</text>
+  ${barsSvg}
+  <text x="${W - 24}" y="${historyTop + 14}" text-anchor="end" font-family="${font}" font-size="12" fill="${pal.muted}">点击查看全部 95 台明细</text>
+  ${issueSvg}
+</svg>`;
+}
+
 function pruneFeedback(raw, now) {
   const cutoff = now - FEEDBACK_WINDOW_MS;
   const events = Array.isArray(raw?.events)
@@ -182,13 +358,36 @@ export default {
           status: 200,
           headers: {
             "content-type": "image/svg+xml; charset=utf-8",
-            "cache-control": "public, max-age=60",
+            "cache-control": "no-cache, max-age=60",
           },
         });
       } catch {
         return new Response(renderBadgeSvg("直播状态", "未知", "#64748b"), {
           status: 200,
           headers: { "content-type": "image/svg+xml; charset=utf-8" },
+        });
+      }
+    }
+
+    if (pathname === "/api/status-card.svg" && request.method === "GET") {
+      try {
+        const theme = url.searchParams.get("theme") === "dark" ? "dark" : "light";
+        const rawSnap = await env.STATUS_KV.get(SNAPSHOT_KEY, "json");
+        return new Response(renderStatusCardSvg(rawSnap, theme), {
+          status: 200,
+          headers: {
+            "content-type": "image/svg+xml; charset=utf-8",
+            "cache-control": "no-cache, max-age=60",
+            "access-control-allow-origin": "*",
+          },
+        });
+      } catch {
+        return new Response(renderStatusCardSvg(null, "light"), {
+          status: 200,
+          headers: {
+            "content-type": "image/svg+xml; charset=utf-8",
+            "cache-control": "no-cache, max-age=30",
+          },
         });
       }
     }
