@@ -13,24 +13,23 @@ Android TV 应用，通过 WebView 加载央视官方直播页面观看电视节
 
 ### 频道列表
 
-共 34 个频道，定义在 [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java)，按频道号排序：
+共 **95** 个国内直连免登录实测可播的官方频道，按「央视 / 卫视 / 地方」分类定义在 [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java)，抽屉内支持遥控器 `◀ ▶` 一键切换分类：
 
-| 频道 | 来源 | 播放方式 | UA 策略 |
-|------|------|----------|---------|
-| CCTV-1 综合、CCTV-2 财经 | tv.cctv.com | WebView | 移动 UA |
-| CCTV-3 综艺 | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
-| CCTV-4 中文国际（亚/欧/美） | tv.cctv.com | WebView | 移动 UA |
-| CCTV-5 体育、CCTV-5+ 体育赛事 | tv.cctv.com | WebView | 移动 UA |
-| CCTV-6 电影 | yangshipin.cn | ExoPlayer | 桌面 UA |
-| CCTV-7 国防军事 | tv.cctv.com | WebView | 移动 UA |
-| CCTV-8 电视剧 | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
-| CCTV-9~17 | tv.cctv.com | WebView | 移动 UA |
-| CCTV-16(4K)、CCTV-4K、CCTV-8K | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
-| CCTV 风云/第一/怀旧剧场（限免） | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
-| CGTN 英语/法/俄/阿/西/外语纪录 | yangshipin.cn | WebView (CMG WASM MSE) | 桌面 UA |
-| 广西新闻频道、广西卫视 | tv.gxtv.cn | WebView (DHYPlayer WebGL) | 移动 UA |
+| 分类 | 频道覆盖 | 官方来源 | 播放方式 | UA 策略 |
+|------|----------|----------|----------|---------|
+| **央视 (33 套)** | CCTV-1/2/4(亚欧美)/5/5+/7/9~17 | `tv.cctv.com` | WebView | 移动 UA |
+| | CCTV-3/8/16(4K)/4K/8K、风云/第一/怀旧剧场（限免）、CGTN 6 套 | `yangshipin.cn` | WebView (CMG WASM MSE) | 桌面 UA |
+| | CCTV-6 电影、中国教育电视台1套 (CETV-1) | `yangshipin.cn` | ExoPlayer 原生硬解 | 桌面 UA |
+| **卫视 (28 套)** | 北京/东方/江苏/浙江/湖南/广东/深圳/四川/山东/河南/湖北/安徽/辽宁/天津/重庆/黑龙江/吉林/河北/福建东南/江西/云南/贵州/广西/海南/新疆卫视 | `yangshipin.cn` | WebView WASM / ExoPlayer | 桌面 UA |
+| | 山西卫视、大湾区卫视、海峡卫视 | `sxrtv.com` / `gdtv.cn` / `fjtv.net` | ExoPlayer 原生硬解 | 桌面 UA |
+| **地方 (34 套)** | 广西新闻/综艺旅游/都市/影视/国际/移动数字 (6 套) | `tv.gxtv.cn` | WebView (DHYPlayer WebGL) | 移动 UA |
+| | 上海第一财经/都市/新纪实/哈哈炫动/魔都眼 (5 套) | `live.kankanews.com` | WebView 无边框全屏 | 桌面 UA |
+| | 广东珠江/体育/新闻/民生/影视/4K/少儿/嘉佳卡通/岭南戏曲 (9 套) | `www.gdtv.cn` | ExoPlayer 原生硬解 | 桌面 UA |
+| | 浙江钱江都市/经济生活/教科影视/民生休闲/新闻/少儿/之江纪录 (7 套) | `www.cztv.com` | ExoPlayer 原生硬解 | 桌面 UA |
+| | 福建综合/新闻 (2 套) | `live.fjtv.net` | ExoPlayer 原生硬解 | 桌面 UA |
+| | 河北经济生活/都市/影视剧/少儿科教/农民频道 (5 套) | `www.hebtv.com` | ExoPlayer 原生硬解 | 桌面 UA |
 
-> 央视频上其余 10 个 VIP 付费频道（世界地理、风云音乐、兵器科技、风云足球、高尔夫·网球、女性时尚、央视文化精品、央视台球、电视指南、卫生健康）在服务端强制校验 VIP 登录态（`code=25` 无登录信息），未收录。
+> 所有频道均经过中国大陆直连网络实机验证（无代理/无翻墙）。港澳台官方直播因国内直连超时、强本地 IP 地域封锁或依赖 YouTube 未收录；央视频 10 个 VIP 付费频道及无网页直播流的省台亦未收录。
 
 ### 技术栈
 

@@ -1219,17 +1219,35 @@ public final class MainActivity extends Activity {
                 "      }catch(e){}" +
                 "      try{if(!v.paused&&v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr2=v.webkitRequestFullscreen();if(fr2&&fr2.catch)fr2.catch(function(){});}}catch(e){}" +
                 "      if(!isYshPage){" +
+                "        if((location.host||'').indexOf('kankanews')>=0){" +
+                "          try{" +
+                "            var vp=document.querySelector('meta[name=viewport]');" +
+                "            if(!vp){vp=document.createElement('meta');vp.name='viewport';(document.head||document.documentElement).appendChild(vp);}" +
+                "            if(vp.content!=='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'){vp.content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no';}" +
+                "            document.documentElement.style.setProperty('min-width','0','important');" +
+                "            document.body.style.setProperty('min-width','0','important');" +
+                "            document.documentElement.style.setProperty('width','100%','important');" +
+                "            document.body.style.setProperty('width','100%','important');" +
+                "            if(v.parentNode&&v.parentNode!==document.body){" +
+                "              document.body.insertBefore(v,document.body.firstChild);" +
+                "            }" +
+                "            var kids=document.body.children;" +
+                "            for(var ki=0;ki<kids.length;ki++){" +
+                "              if(kids[ki]!==v&&kids[ki].style.display!=='none'){kids[ki].style.setProperty('display','none','important');}" +
+                "            }" +
+                "          }catch(e){}" +
+                "        }" +
                 "        v.style.position='fixed';" +
                 "        v.style.display='block';" +
                 "        v.style.visibility='visible';" +
                 "        v.style.opacity='1';" +
                 "        v.style.left='0';" +
                 "        v.style.top='0';" +
-                "        v.style.width='100vw';" +
-                "        v.style.height='100vh';" +
-                "        v.style.minWidth='100vw';" +
-                "        v.style.minHeight='100vh';" +
-                "        v.style.zIndex='999999';" +
+                "        v.style.width='100%';" +
+                "        v.style.height='100%';" +
+                "        v.style.minWidth='100%';" +
+                "        v.style.minHeight='100%';" +
+                "        v.style.zIndex='2147483647';" +
                 "        v.style.objectFit='contain';" +
                 "        v.style.background='#000';" +
                 "      }" +
