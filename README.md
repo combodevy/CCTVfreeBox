@@ -1,8 +1,8 @@
-# 央视直播电视盒子 | CCTV Live TV Box
+# CCTVfreeBox | 开源电视直播盒子
 
 [![直播状态](https://cctvfreebox-status.pages.dev/api/badge.svg)](https://cctvfreebox-status.pages.dev)
 
-[实时频道状态面板](https://cctvfreebox-status.pages.dev) | [中文](#中文) | [English](#english)
+[实时频道状态面板](https://cctvfreebox-status.pages.dev) | [Releases 下载](https://github.com/combodevy/CCTVfreeBox/releases) | [中文](#中文) | [English](#english)
 
 <a href="https://cctvfreebox-status.pages.dev">
   <picture>
@@ -16,554 +16,148 @@
 
 ## 中文
 
-Android TV 应用，通过 WebView 加载央视官方直播页面观看电视节目。CCTV-6 使用 ExoPlayer 原生播放器解决 WebView 视频渲染问题，其余频道使用 WebView 内置播放器。
-核心原理很简单，用安卓的内嵌浏览器打开央视官网的直播页面，然后塞css自动播放和全屏的拉伸，实现全屏看直播的效果，合法合规，没有爬取任何直播流。（注意：有时候cctv1会播放不了，因为官方写明有的时候无版权不支持播放，但基本都是那种电视剧，也许无伤大雅）
+面向 **Android TV / 电视盒子** 的轻量级官方电视直播应用（APK 约 2.9 MB，兼容 Android 6.0+，无需额外系统权限）。
 
-你只需要把apk安装到你的电视盒子就可以了，ok键选台，上下键换台。不需要申请任何系统权限。
+应用直接加载各广电官网的公开直播页面（不爬取、不硬编码第三方盗链源），通过 **WebView 硬件加速全屏渲染 + ExoPlayer 原生硬解双引擎** 自动实现无边框全屏播放、原生换台遮罩和遥控器极速选台。
 
-### 频道列表
-
-共 **95** 个国内直连免登录实测可播的官方频道，按「央视 / 卫视 / 地方」分类定义在 [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java)，抽屉内支持遥控器 `◀ ▶` 一键切换分类：
-
-| 分类 | 频道覆盖 | 官方来源 | 播放方式 | UA 策略 |
-|------|----------|----------|----------|---------|
-| **央视 (33 套)** | CCTV-1/2/4(亚欧美)/5/5+/7/9~17 | `tv.cctv.com` | WebView | 移动 UA |
-| | CCTV-3/8/16(4K)/4K/8K、风云/第一/怀旧剧场（限免）、CGTN 6 套 | `yangshipin.cn` | WebView (CMG WASM MSE) | 桌面 UA |
-| | CCTV-6 电影、中国教育电视台1套 (CETV-1) | `yangshipin.cn` | ExoPlayer 原生硬解 | 桌面 UA |
-| **卫视 (28 套)** | 北京/东方/江苏/浙江/湖南/广东/深圳/四川/山东/河南/湖北/安徽/辽宁/天津/重庆/黑龙江/吉林/河北/福建东南/江西/云南/贵州/广西/海南/新疆卫视 | `yangshipin.cn` | WebView WASM / ExoPlayer | 桌面 UA |
-| | 山西卫视、大湾区卫视、海峡卫视 | `sxrtv.com` / `gdtv.cn` / `fjtv.net` | ExoPlayer 原生硬解 | 桌面 UA |
-| **地方 (34 套)** | 广西新闻/综艺旅游/都市/影视/国际/移动数字 (6 套) | `tv.gxtv.cn` | WebView (DHYPlayer WebGL) | 移动 UA |
-| | 上海第一财经/都市/新纪实/哈哈炫动/魔都眼 (5 套) | `live.kankanews.com` | WebView 无边框全屏 | 桌面 UA |
-| | 广东珠江/体育/新闻/民生/影视/4K/少儿/嘉佳卡通/岭南戏曲 (9 套) | `www.gdtv.cn` | ExoPlayer 原生硬解 | 桌面 UA |
-| | 浙江钱江都市/经济生活/教科影视/民生休闲/新闻/少儿/之江纪录 (7 套) | `www.cztv.com` | ExoPlayer 原生硬解 | 桌面 UA |
-| | 福建综合/新闻 (2 套) | `live.fjtv.net` | ExoPlayer 原生硬解 | 桌面 UA |
-| | 河北经济生活/都市/影视剧/少儿科教/农民频道 (5 套) | `www.hebtv.com` | ExoPlayer 原生硬解 | 桌面 UA |
-
-> 所有频道均经过中国大陆直连网络实机验证（无代理/无翻墙）。港澳台官方直播因国内直连超时、强本地 IP 地域封锁或依赖 YouTube 未收录；央视频 10 个 VIP 付费频道及无网页直播流的省台亦未收录。
-
-### 技术栈
-
-- **语言**：Java（无 Kotlin 依赖，兼容旧设备）
-- **最低 API**：23（Android 6.0）
-- **目标 API**：34（Android 14）
-- **播放器**：ExoPlayer 2.19.1（仅 CCTV-6）
-- **构建**：Gradle 8.7 + AGP 8.6.1
-- **依赖**：AndroidX AppCompat、Material Design、ExoPlayer（HLS + UI 模块）
-
-### 项目结构
-
-```
-app/src/main/
-├── java/com/example/cctvofficialnavigator/
-│   ├── MainActivity.java          # 核心逻辑（~2200行）
-│   ├── ChannelCatalog.java        # 频道列表（URL + 顺序）
-│   └── Channel.java               # 频道数据类（name + officialUrl）
-├── res/
-│   ├── layout/activity_main.xml   # 布局：WebView 全屏 + 频道提示 + 频道列表 + 数字输入提示
-│   └── values/                    # 主题样式（无 ActionBar、全屏）
-└── AndroidManifest.xml            # 横屏、LEANBACK_LAUNCHER、INTERNET 权限、hardwareAccelerated
-```
-
-`MainActivity.java` 是所有逻辑的核心，包含一个 `LoggingWebChromeClient` 内部类。以下按功能模块说明。
+> **安装与升级说明（固定正式签名）**：自 **`v2.1.0`** 起，CI 构建统一使用永久固定的 Release 签名证书发布 `app-release.apk`。此后所有新版本均可**直接覆盖安装**，保留上次观看频道记录，不再出现签名冲突；仅从 `v2.0.0` 及更早的 Debug 测试版升级至 `v2.1.0` 时需先卸载旧版一次。
 
 ---
 
-### 核心技术实现
+### 频道列表（共 95 套）
 
-#### 1. 双播放器策略与 m3u8 拦截
+全部频道均经中国大陆直连网络（无代理）免登录实测可播，按「央视 / 卫视 / 地方」三大分类维护在 [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java)：
 
-大部分频道通过 WebView 加载 `tv.cctv.com` 官方直播页，由页面内置的 HLS.js / HLSP2P 播放器播放。
+| 分类 | 数量 | 频道覆盖 | 官方来源 | 播放引擎 | UA 策略 |
+|------|------|----------|----------|----------|---------|
+| **央视** | 33 套 | CCTV-1/2/4(亚欧美)/5/5+/7/9~17 | `tv.cctv.com` | WebView | 移动 UA |
+| | | CCTV-3/8/16(4K)/4K/8K、风云/第一/怀旧剧场（限免）、CGTN 6 套 | `yangshipin.cn` | WebView (CMG WASM MSE) | 桌面 UA |
+| | | CCTV-6 电影、中国教育电视台 1 套 (CETV-1) | `yangshipin.cn` | ExoPlayer 原生硬解 | 桌面 UA |
+| **卫视** | 28 套 | 北京/东方/江苏/浙江/湖南/广东/深圳/四川/山东/河南/湖北/安徽/辽宁/天津/重庆/黑龙江/吉林/河北/福建东南/江西/云南/贵州/广西/海南/新疆卫视 | `yangshipin.cn` | WebView WASM / ExoPlayer | 桌面 UA |
+| | | 山西卫视、大湾区卫视、海峡卫视 | `sxrtv.com` / `gdtv.cn` / `fjtv.net` | ExoPlayer 原生硬解 | 桌面 UA |
+| **地方** | 34 套 | 广西新闻/综艺旅游/都市/影视/国际/移动数字 (6 套) | `tv.gxtv.cn` | WebView (DHYPlayer WebGL) | 移动 UA |
+| | | 上海第一财经/都市/新纪实/哈哈炫动/魔都眼 (5 套) | `live.kankanews.com` | WebView 满屏视口 | 桌面 UA |
+| | | 广东珠江/体育/新闻/民生/影视/4K超高清/少儿/嘉佳卡通/岭南戏曲 (9 套) | `www.gdtv.cn` | ExoPlayer 原生硬解 | 桌面 UA |
+| | | 浙江钱江都市/经济生活/教科影视/民生休闲/新闻/少儿/之江纪录 (7 套) | `www.cztv.com` | ExoPlayer 原生硬解 | 桌面 UA |
+| | | 福建综合/新闻 (2 套) | `live.fjtv.net` | ExoPlayer 原生硬解 | 桌面 UA |
+| | | 河北经济生活/都市/影视剧/少儿科教/农民频道 (5 套) | `www.hebtv.com` | ExoPlayer 原生硬解 | 桌面 UA |
 
-CCTV-6 使用央视频桌面端页面（`yangshipin.cn/tv/home?pid=600001802`），在 `shouldInterceptRequest` 中拦截 HLS m3u8 请求后切换到 ExoPlayer。原因是 WebView 的 `<video>` 元素在 Android TV 上存在 SurfaceView overlay 坐标计算 bug——音频正常但画面不可见。ExoPlayer 使用 `TextureView` 渲染，绕过了这个限制。
-
-**m3u8 流类型判断**（关键逻辑）：
-
-```
-shouldInterceptRequest 拦截到 .m3u8 URL 时:
-  if committedGeneration != reqGen 或 pid 不匹配 → 忽略旧频道残留请求
-  if URL 包含 "_web.m3u8"  → CMG WASM 加密流,ExoPlayer 无法解码 → 不切 ExoPlayer,留在 WebView
-  if URL 包含 "_fhd.m3u8"  → 标准 HLS 清流,ExoPlayer 可播 → 切 ExoPlayer
-  其他央视频清流            → 切 ExoPlayer
-```
-
-只有 `currentUseExoOnM3u8 == true && !exoPlayerActive && !isEncryptedWebM3u8 && !isGuangxiStream` 且频道页已提交、PID 匹配时才切换 ExoPlayer。
-
-**ExoPlayer HTTP 请求头**：必须携带与桌面 Chrome 一致的请求头，否则央视频服务器拒绝或返回异常流：
-
-```java
-DefaultHttpDataSource.Factory factory = new DefaultHttpDataSource.Factory()
-    .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/126.0.0.0 ...")
-    .setDefaultRequestProperties(Map.of(
-        "Referer",          "https://www.yangshipin.cn/",
-        "Origin",           "https://www.yangshipin.cn",
-        "Accept",           "*/*",
-        "Accept-Language",  "zh-CN,zh;q=0.9,en;q=0.8"
-    ));
-HlsMediaSource.Factory hlsFactory = new HlsMediaSource.Factory(factory)
-    .setAllowChunklessPreparation(true);
-```
-
-ExoPlayer 播放时会隐藏 WebView（`setVisibility(GONE)` + `onPause()`），切台时释放 ExoPlayer 并恢复 WebView 显示。
-
-#### 2. 频道级 UA 策略
-
-```java
-// 桌面 Chrome UA（仅 yangshipin.cn/tv/home?pid=* 使用）
-DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-
-// 判断条件
-needsDesktopUA(url) = url.contains("yangshipin.cn/tv/home") && url.contains("pid=");
-
-// loadChannel 里切换
-settings.setUserAgentString(useDesktop ? DESKTOP_UA : null);  // null = 系统默认移动 UA
-```
-
-不要给所有频道使用桌面 UA——`tv.cctv.com` 的移动端页面用桌面 UA 会布局错乱或黑屏。
-
-#### 3. 防重定向机制（三层拦截）
-
-Android WebView 自动添加 `X-Requested-With: <包名>` 请求头，央视频服务器据此识别 WebView 并 302 重定向到 `m.yangshipin.cn`，显示"分享频道已下架"。
-
-**拦截层 1 — 加载时覆盖 Header**（`loadYangshipinWithHeaders`）：
-
-```java
-Map<String, String> headers = new HashMap<>();
-headers.put("X-Requested-With", "");                    // 覆盖为空字符串
-headers.put("Referer", "https://www.yangshipin.cn/");   // 伪装站内跳转
-headers.put("Accept", "text/html,application/xhtml+xml,...");
-headers.put("Sec-Fetch-Dest", "document");
-headers.put("Sec-Fetch-Mode", "navigate");
-headers.put("Sec-Fetch-Site", "same-origin");
-// ... 其他 Sec-Fetch 头
-webView.loadUrl(url, headers);
-```
-
-**拦截层 2 — `shouldOverrideUrlLoading`**：检测到跳转目标是 `m.yangshipin.cn` 时拦截，重新加载桌面端 URL。最多重试 3 次。
-
-**拦截层 3 — `onPageStarted` / `onPageFinished`**：如果页面已经加载到移动域名，`handler.post()` 重新加载桌面端 URL（`onPageStarted` 内不能直接 `loadUrl`，会打断当前流程，必须 `post`）。
-
-**反射清除 X-Requested-With**（`removeXRequestedWithHeader`）：部分 Chromium 版本中 `additionalHttpHeaders` 的空字符串会被底层覆盖为包名。通过反射清除 `WebSettings` 内部的 `mRequestedWithHeader` 字段。Best-effort，任何步骤失败都不影响播放。
-
-#### 4. WebView 配置
-
-```java
-settings.setJavaScriptEnabled(true);
-settings.setDomStorageEnabled(true);
-settings.setDatabaseEnabled(true);
-settings.setMediaPlaybackRequiresUserGesture(false);     // 允许自动播放
-settings.setMixedContentMode(MIXED_CONTENT_ALWAYS_ALLOW); // CCTV 页面有 http 混合资源
-settings.setLoadWithOverviewMode(true);
-settings.setUseWideViewPort(true);
-settings.setSupportZoom(false);
-settings.setBuiltInZoomControls(false);
-webView.setInitialScale(100);
-webView.setBackgroundColor(Color.TRANSPARENT);
-WebView.setWebContentsDebuggingEnabled(true);            // Chrome://inspect 可远程调试
-```
-
-**LayerType 策略**：所有频道统一使用 `LAYER_TYPE_HARDWARE`。原因是 CCTV-6 切 ExoPlayer 后 WebView 被隐藏（`GONE`），LayerType 不影响其画面；而其他频道（如广西台 DHYPlayer WebGL 画布及央视频 CMG WASM MSE 1080P 硬解）需要硬件加速渲染，使用 `LAYER_TYPE_SOFTWARE` 会禁用 WebGL 或导致视频黑屏。
-
-#### 5. JavaScript 注入体系
-
-`onPageStarted` 时按顺序注入以下 JS，不等 `onPageFinished`（CCTV 页面有持续心跳，`onPageFinished` 可能永远不触发）：
-
-**5.1 document.write Polyfill**（`injectDocumentWrite`）
-
-Chromium 53+ 在慢速网络下丢弃通过 `document.write` 插入的跨站 `<script>`（2G Intervention）。CCTV 播放器启动链依赖此方式加载 `r.img.cctvpics.com` 的公共库。Hook `document.write`，将 `<script src=...>` 转为 `createElement('script')` 异步插入。
-
-**5.2 m3u8 捕获**（`injectM3u8Capture`）
-
-Hook `XMLHttpRequest.open/send` 和 `fetch`，在主线程拦截 VDN API 响应中的 m3u8 URL（`streamUrl` 字段）。这是 `shouldInterceptRequest` 的补充——HLSP2P 在 Web Worker 里发 XHR，Java 层拦截不到 Worker 请求，但 VDN API 从主线程发出可以 hook。
-
-**5.3 CSS 注入 + 全屏拉满**（`injectFastLoading`）
-
-注入一大段 CSS：
-- `<video>` 元素 `position:fixed; width:100vw; height:100vh; z-index:999999; object-fit:contain`
-- 所有播放器容器（`.video-js`, `#player`, `[id^=vodbox]`, `.video-con`, AliPlayer `#J_prismPlayer` 等）拉满 100vw/100vh
-- 隐藏所有装饰元素（header/footer/nav/控制栏/水印/大播放按钮/poster/iframe 广告等）
-- 覆盖 CCTV 移动版、广西台 AliPlayer、央视频 video.js 三种页面结构
-
-**5.4 yangshipin 专属函数**（`_ysh_*` 系列）
-
-所有函数第一行 `if(!_ysh_is())return;`——非 yangshipin 页面立即跳过，零影响。
-
-- `_ysh_is()`：判断是否在 yangshipin 页面（检查 host 或 DOM 中是否有 `.video-js` / `[id^=vodbox]` 等）
-- `_ysh_forceVisibleDetach()`：核心函数，3 步操作：
-  1. 隐藏 `#app` 根节点（版权页在 `#app` 内，真实 `.video-js` 已 detach 到 body）+ 隐藏所有 loading/spinner/mask/overlay 元素 + 遍历 DOM 隐藏包含"加载中/Loading"文字的节点
-  2. Detach `<video>` 的父级容器（`.video-js` → `.video-con` → `[id^=vodbox]` 按优先级），`removeChild` + `insertBefore` 移到 `body` 首节点，`position:fixed; z-index:2147483647`
-  3. `<video>` 元素自身 `position:relative; width:100%; height:100%` 填充父容器，`pause()` + `play()` 触发解码器重新绑定
-- `_ysh_fakeClickPlay()`：模拟点击 `.vjs-big-play-button` 和 `video` 元素绕过自动播放策略（只执行 1 次）
-- `_ysh_lockScroll()`：锁死滚动到 (0,0)
-
-**5.5 自动全屏轮询**（`injectAutoFullscreen`）
-
-`onPageStarted` 和 `onPageFinished` 各注入一次。每 300ms 执行一次 `ForceFullscreen()`，持续 30 秒（100 次）。即使 `<video>` 是 JS 动态插入的，一旦出现就立即拉满全屏。内容包括：
-- 触发 `video.webkitRequestFullscreen()`（HTML5 原生全屏，WebView 用 `onShowCustomView` 处理）
-- 内联 style 拉满 video + 所有父容器 `overflow:visible`
-- 隐藏 video.js / AliPlayer / yangshipin 装饰元素
-- 向上遍历 video 的所有父元素强制 `overflow:visible; width:100vw; height:100vh`
-- 隐藏 z-index >= 999990 的兄弟遮罩层（广告弹窗等）
-
-#### 6. 白屏/黑屏检测与 hls.js 兜底
-
-**检测机制**：使用 `ScheduledExecutorService`（后台线程，不依赖主线程 Handler——CCTV 页面心跳会塞满 Handler 队列导致 `postDelayed` 不执行），在 5s/10s/15s/20s/30s 各触发一次检查。
-
-**检测逻辑**（`doWhiteScreenCheck`）：
-1. 通过 `evaluateJavascript` 注入诊断脚本，返回页面状态（video 数量、paused 状态、videoWidth/Height、readyState、currentSrc、HLSP2P/createLivePlayer 是否存在等）
-2. 如果有 `<video>` 且 `paused=true` → 注入 `video.play()`
-3. 如果超过 10s 仍无 `<video>` 且已拦截到 m3u8 → 注入 hls.js 兜底播放
-
-**hls.js 兜底**（`injectHlsPlayer`）：
-- 从 jsdelivr（`cdn.jsdelivr.net/npm/hls.js@1.5.15`）加载 hls.js，失败后从 unpkg 备用 CDN 加载，再失败直接 `video.src = m3u8Url`（部分 WebView 原生支持 HLS）
-- **Codec 修复**：CCTV 的 `.ts` 流视频 codec 是 `avc1.64011f`，`MediaSource.addSourceBuffer` 拒绝该字符串。Hook `MediaSource.prototype.addSourceBuffer`，将 `avc1.64XXXX` 替换为 `avc1.640028`（广泛支持的 codec）。只影响类型声明，不影响实际解码
-
-#### 7. 频道列表与排序
-
-`buildSortedChannelList()` 构建 `sortedChannelIndices` 列表。CCTV 频道按频道号正序排列，非 CCTV 频道（广西台）追加在末尾。频道列表通过 OK 键弹出（左半屏 ScrollView），支持上下键导航和高亮选中。
-
-**数字键直跳**：按数字键 0-9，3 秒内连按 2 位数字直接跳转对应序号。`pendingNumber` StringBuilder 缓存输入，超时自动清空。
-
-#### 8. 遥控器与触屏交互
-
-| 操作 | 触屏 | 遥控器 |
-|------|------|--------|
-| 上一台 | 下滑 | 上键 |
-| 下一台 | 上滑 | 下键 |
-| 频道列表 | 单击 | OK 键 |
-| 选频道 | 点击列表项 | 上下移动 + OK |
-| 数字直跳 | — | 数字键 0-9 |
-
-触屏通过 `GestureDetector` 检测：单击（`onSingleTapConfirmed`）、上下滑动（`onFling`，阈值 100px + 100px/s）。频道列表可见时滑动导航列表项，否则切换频道。
-
-#### 9. HTML5 全屏处理
-
-`LoggingWebChromeClient` 继承 `WebChromeClient`，实现 `onShowCustomView` / `onHideCustomView` 处理 `video.webkitRequestFullscreen()` 触发的 HTML5 原生全屏。全屏时将 CustomView 添加到 `rootContainer`，隐藏 WebView；退出全屏时反向操作。
-
-#### 10. Console 日志拦截
-
-`LoggingWebChromeClient.onConsoleMessage` 拦截所有 `console.log/warn/error`。含 `[CCTV6_` 前缀的消息会 `Log.i("CCTV-TV", msg)` 写入 logcat。关键日志标签：
-- `[CCTV6_STEP2_SEL]` — detach 命中的父容器选择器
-- `[CCTV6_STEP2_RECT]` — detach 后容器实际尺寸
-- `[CCTV6_VIDEO_0]` — video 元素状态（rect/videoWidth/paused/muted/src 等）
-- `[CCTV-HLS]` — hls.js 兜底播放器日志
-
-#### 11. 域名白名单
-
-`isOfficialCctvUrl()` 判断 URL 是否属于官方域名，白名单内的跳转允许在 WebView 内加载，白名单外的跳转打开外部浏览器：
-
-```
-cctv.com / cntv.cn / gxtv.cn / liangtv.cn / alicdn.com / aliyun.com /
-yangshipin.cn / ysp.cctv.cn / smtcdns.net / cctvpics.com
-```
-
-#### 12. 进度提示
-
-`progressHint`（右上角 TextView）只在加载进度变化时显示（`onProgressChanged`），3 秒后自动隐藏。切台时 `channelHint`（左上角）显示频道名，1.8 秒后自动隐藏。
-
-#### 13. 沉浸模式
-
-`enterImmersiveMode()`：通过 `WindowInsetsController`（API 30+）或 `setSystemUiVisibility`（旧 API）隐藏状态栏和导航栏。`onWindowFocusChanged` 时重新进入沉浸模式。Android 9+ 设置 `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` 支持刘海屏。
+> - 部分频道（如 CCTV-1、福建综合、海峡卫视）在特定影视剧或赛事时段会由官网提示“因版权问题暂时无法观看”，属官方源正常行为；可随时前往 [实时频道状态面板](https://cctvfreebox-status.pages.dev) 核对官方源状态。
+> - 央视频 10 个 VIP 付费频道、港澳台锁区/直连不可达台站及无网页直播流的省台未收录。
 
 ---
 
-### 构建
+### 遥控器与触屏操作
+
+| 操作 | 遥控器按键 | 触屏手势 |
+|------|------------|----------|
+| 上一台 / 下一台 | `▲` / `▼`、`频道-` / `频道+`、`PageUp` / `PageDown` | 下滑 / 上滑 |
+| 打开频道分类抽屉 | `OK` / `Enter` / `菜单` | 单击屏幕 |
+| 抽屉内切换分类（全部/央视/卫视/地方） | `◀` / `▶` | 点击顶部分类标签 |
+| 抽屉内选台并播放 | `▲` / `▼`（循环滚动）+ `OK` | 点击频道行 |
+| 数字直跳（带频道名实时预览） | `0`–`9`（满 2 位自动跳转，按 `OK` 立即确认） | — |
+| 回看上一个频道 | `◀`（抽屉关闭时） | — |
+| 刷新当前频道 | `▶`（抽屉关闭时） | 双击屏幕 |
+| 关闭抽屉 / 退出应用 | `返回`（主页双按返回防误退） | 点击抽屉外空白处 |
+
+---
+
+### 技术栈与项目结构
+
+- **语言**：纯 Java（零 Kotlin 依赖，兼容旧款电视盒子）
+- **Android API**：`minSdk 23`（Android 6.0）/ `targetSdk 34`（Android 14）
+- **依赖**：仅引入 `exoplayer-core:2.19.1` 与 `exoplayer-hls:2.19.1`（无 AppCompat / Material 冗余依赖，APK 保持 ~2.9 MB）
+- **构建与签名**：Gradle 8.7 + AGP 8.6.1，GitHub Actions 自动使用固定 Release 证书签名构建
+
+```text
+CCTVfreeBox/
+├── app/src/main/
+│   ├── java/com/example/cctvofficialnavigator/
+│   │   ├── MainActivity.java          # 核心播放调度、双引擎拦截、TV HUD 与遥控器交互
+│   │   ├── ChannelCatalog.java        # 95 套官方频道目录（含分类，与状态探针共享单一数据源）
+│   │   └── Channel.java               # 频道数据模型 (name / officialUrl / category)
+│   ├── res/
+│   │   ├── layout/activity_main.xml   # WebView + 原生加载遮罩 + 分类抽屉 + 数字直跳 OSD + 胶囊提示
+│   │   ├── drawable/                  # 半透明毛玻璃 HUD、加载进度条与高亮样式
+│   │   └── values/                    # 全屏无 ActionBar 主题
+│   └── AndroidManifest.xml            # 横屏、LEANBACK_LAUNCHER、仅申请 INTERNET 权限
+├── status-monitor/
+│   ├── worker/                        # Cloudflare Pages + KV 实时状态面板、/api/status 与动态 SVG 卡片
+│   └── probe/                         # 中国大陆节点定时探针（支持 Linux systemd / 阿里云 FC / 腾讯 CNB）
+└── .github/workflows/android-build.yml # CI 自动签名构建 Release APK
+```
+
+---
+
+### 核心架构与实现要点
+
+1. **四路混合播放引擎**
+   - **ExoPlayer 原生硬解 (`TextureView`)**：在 `shouldInterceptRequest` 中拦截纯净 HTTPS `.m3u8`（CCTV-6、CETV-1、吉林/天津/新疆卫视，以及广东/浙江/福建/河北/山西官方页），透传与桌面 Chrome 一致的 `User-Agent / Referer / Origin` 后切换 ExoPlayer 原生播放，1.5–4 秒首帧出画，彻底绕开 WebView 广告与排版干扰；
+   - **WebView CMG WASM MSE**：央视频加密 `_web.m3u8` 频道留在硬件加速 WebView 内通过官方 `cmg.worker.js` 解密播放，并通过 `window.__ysh` 将视频容器无边框全屏分离至 `body` 顶层；
+   - **WebView DHYPlayer WebGL**：广西网络台加密流（`source=2`）在 WebView 内全屏拉满 `#dhc-canvas canvas` 渲染；
+   - **WebView 原生/视口适配**：`tv.cctv.com` 移动页与上海看看新闻（CDN 校验浏览器环境）在 WebView 内强制重置视口并无边框满屏播放。
+2. **原生 TV 换台遮罩与状态桥接**
+   - 覆写 `WebChromeClient.getDefaultVideoPoster()` 返回 1×1 透明图，彻底消除 Chromium 默认灰色大三角播放封面；
+   - 通过 `CctvBridge.onVideoReady()` 与 ExoPlayer `onRenderedFirstFrame()` 在真正首帧出画后再平滑淡出遮罩，并在后台定时监测空白页、卡顿暂停、持续绿屏帧（Canvas2D 采样）与断网自动重连。
+3. **三层防重定向与切台隔离**
+   - 桌面端页面加载时覆盖 `X-Requested-With` 并反射清除底层 WebView 包名标识，拦截 `m.yangshipin.cn` 移动跳转；
+   - 使用 `loadGeneration / committedGeneration` 与各平台频道标识校验（`pid` / 路径 / `id` / `index`），防止快速切台时旧页面残留 `.m3u8` 串台。
+4. **官方域名白名单**
+   - 仅允许官方广电与配套 CDN 域名在 WebView 内加载：`cctv.com`、`cntv.cn`、`cctvpics.com`、`yangshipin.cn`、`ysp.cctv.cn`、`smtcdns.net`、`gxtv.cn`、`liangtv.cn`、`kankanews.com`、`kksmg.com`、`statickksmg.com`、`gdtv.cn`、`itouchtv.cn`、`cztv.com`、`fjtv.net`、`hebtv.com`、`hebrts.cn`、`sxrtv.com`、`alicdn.com`、`aliyun.com`。
+5. **独立实时状态监控（`status-monitor/`）**
+   - 由中国大陆节点每 15 分钟探测全部 95 套频道官方源并上报至 Cloudflare Pages + KV，不依赖 App 内置上报代码，详情见 [status-monitor/README.md](status-monitor/README.md)。
+
+---
+
+### 构建与调试
 
 ```powershell
+# 本地编译 Debug 包（无正式密钥时自动回退本地 debug 签名）
 .\gradlew.bat assembleDebug
+
+# 查看应用与 WebView 日志
+adb logcat -s "CCTV-TV" chromium
 ```
 
-产物：`app\build\outputs\apk\debug\app-debug.apk`
-
-### CI 自动构建
-
-GitHub Actions（`.github/workflows/android-build.yml`）：push 到 master 自动构建 APK。JDK 17 + Android SDK 34 + Gradle 8.7。构建产物在 Actions → Run → Artifacts 下载，保留 30 天。
-
-### 调试
-
-```powershell
-# 查看应用日志
-adb logcat -s "CCTV-TV"
-
-# 查看 WebView/Chromium 日志
-adb logcat -s "CCTV-TV" WebView chromium
-
-# Chrome 远程调试
-# Chrome 浏览器访问 chrome://inspect，可直接调试 WebView 的 DOM/console/network
-```
+GitHub Actions（[.github/workflows/android-build.yml](.github/workflows/android-build.yml)）在推送至 `master` 时自动使用仓库 Secrets 中的固定证书签名构建 `app-release.apk`，产物保留 30 天。
 
 ---
 
 ## English
 
-Android TV app for watching CCTV live channels via official web pages. CCTV-6 uses ExoPlayer for native playback to work around WebView video rendering issues; all other channels use WebView's built-in player.
+Lightweight open-source **Android TV** live television box app (~2.9 MB APK, Android 6.0+, `INTERNET` permission only).
 
-### Channel List
+The app loads official Chinese broadcast web pages directly (no scraping or third-party pirated streams) and combines **hardware-accelerated WebView fullscreen rendering** with **native ExoPlayer HLS playback**, complete with a native TV loading curtain, category channel drawer, and remote-first controls.
 
-34 channels defined in [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java), sorted by channel number:
+> **Consistent Release Signing**: Starting with **`v2.1.0`**, CI builds are signed with a permanent Release keystore (`app-release.apk`). All future updates can be installed directly over `v2.1.0+` without uninstalling or losing your last-watched channel. Upgrading from `v2.0.0` or earlier ephemeral debug builds requires a one-time uninstall.
 
-| Channel | Source | Player | UA Strategy |
-|---------|--------|--------|-------------|
-| CCTV-1, CCTV-2 | tv.cctv.com | WebView | Mobile UA |
-| CCTV-3 Variety | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
-| CCTV-4 International (Asia/Europe/America) | tv.cctv.com | WebView | Mobile UA |
-| CCTV-5 Sports, CCTV-5+ | tv.cctv.com | WebView | Mobile UA |
-| CCTV-6 Movies | yangshipin.cn | ExoPlayer | Desktop UA |
-| CCTV-7 Defense | tv.cctv.com | WebView | Mobile UA |
-| CCTV-8 Drama | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
-| CCTV-9~17 | tv.cctv.com | WebView | Mobile UA |
-| CCTV-16(4K), CCTV-4K, CCTV-8K | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
-| CCTV Theater Channels (Free Limited) x3 | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
-| CGTN (EN/FR/RU/AR/ES/Doc) x6 | yangshipin.cn | WebView (CMG WASM MSE) | Desktop UA |
-| Guangxi News & Satellite | tv.gxtv.cn | WebView (DHYPlayer WebGL) | Mobile UA |
+### Channel Lineup (95 Verified Direct-CN Channels)
 
-> The remaining 10 paid VIP channels on yangshipin require server-side VIP authentication (`code=25`) and are excluded.
+All 95 channels are verified playable without login on direct Mainland China networks and organized into three categories in [ChannelCatalog.java](app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java):
 
-### Tech Stack
+| Category | Count | Coverage | Official Portals | Engine |
+|----------|-------|----------|------------------|--------|
+| **CCTV / CGTN / Edu** | 33 | CCTV-1 to CCTV-17, CCTV-4 (Asia/EU/US), CCTV-5+, CCTV-16(4K), CCTV-4K, CCTV-8K, 3 Limited-Free Theater channels, 6 CGTN channels, CETV-1 | `tv.cctv.com`, `yangshipin.cn` | WebView / CMG WASM MSE / ExoPlayer |
+| **Provincial Satellite** | 28 | 25 major provincial satellite channels via Yangshipin (1080P) + Shanxi TV, Greater Bay Area Satellite, Haixia TV | `yangshipin.cn`, `sxrtv.com`, `gdtv.cn`, `fjtv.net` | WebView WASM / ExoPlayer |
+| **Local / Regional** | 34 | Guangxi (6), Shanghai Kankanews (5), Guangdong GDTV (9), Zhejiang CZTV (7), Fujian FJTV (2), Hebei HEBTV (5) | `gxtv.cn`, `kankanews.com`, `gdtv.cn`, `cztv.com`, `fjtv.net`, `hebtv.com` | ExoPlayer / WebView / WebGL |
 
-- **Language**: Java (no Kotlin, compatible with older devices)
-- **minSdk**: 23 (Android 6.0)
-- **targetSdk**: 34 (Android 14)
-- **Player**: ExoPlayer 2.19.1 (CCTV-6 only)
-- **Build**: Gradle 8.7 + AGP 8.6.1
-- **Dependencies**: AndroidX AppCompat, Material Design, ExoPlayer (HLS + UI modules)
+Live channel health is monitored every 15 minutes from a Mainland China node and published to the [Live Status Dashboard](https://cctvfreebox-status.pages.dev) (Cloudflare Pages + KV).
 
-### Project Structure
+### Remote & Touch Controls
 
-```
-app/src/main/
-├── java/com/example/cctvofficialnavigator/
-│   ├── MainActivity.java          # Core logic (~2200 lines)
-│   ├── ChannelCatalog.java        # Channel list (URLs + order)
-│   └── Channel.java               # Channel data class (name + officialUrl)
-├── res/
-│   ├── layout/activity_main.xml   # Layout: fullscreen WebView + channel hint + channel list + number input
-│   └── values/                    # Theme (no ActionBar, fullscreen)
-└── AndroidManifest.xml            # Landscape, LEANBACK_LAUNCHER, INTERNET permission, hardwareAccelerated
-```
+| Action | TV Remote | Touch |
+|--------|-----------|-------|
+| Prev / Next channel | `DPAD_UP` / `DPAD_DOWN`, `CH-` / `CH+`, `PageUp` / `PageDown` | Swipe down / up |
+| Open channel drawer | `OK` / `Enter` / `Menu` | Single tap |
+| Switch category (`All / CCTV / Satellite / Local`) | `DPAD_LEFT` / `DPAD_RIGHT` (drawer open) | Tap category pill |
+| Direct number jump (with live preview) | `0`–`9` (`OK` to confirm immediately) | — |
+| Previous channel recall | `DPAD_LEFT` (drawer closed) | — |
+| Reload current channel | `DPAD_RIGHT` (drawer closed) | Double tap |
+| Close drawer / Exit app | `BACK` (double-press to exit) | Tap outside drawer |
 
-`MainActivity.java` contains all logic, including a `LoggingWebChromeClient` inner class. Below is a module-by-module breakdown.
+### Tech Stack & Build
 
----
-
-### Key Technical Details
-
-#### 1. Dual-Player Strategy & m3u8 Interception
-
-Most channels load `tv.cctv.com` official live pages in WebView, using the page's built-in HLS.js / HLSP2P player.
-
-CCTV-6 uses the yangshipin desktop page (`yangshipin.cn/tv/home?pid=600001802`). When `shouldInterceptRequest` detects an HLS m3u8 request, it switches to ExoPlayer. This bypasses a WebView `<video>` SurfaceView overlay coordinate bug on Android TV where audio works but video is invisible. ExoPlayer uses `TextureView` rendering, which avoids this issue.
-
-**m3u8 stream type detection** (critical logic):
-
-```
-When shouldInterceptRequest intercepts a .m3u8 URL:
-  if committedGeneration != reqGen or pid mismatch → ignore stale request from previous channel
-  if URL contains "_web.m3u8"  → CMG WASM encrypted stream, ExoPlayer can't decode → stay in WebView
-  if URL contains "_fhd.m3u8"  → Standard HLS clean stream, ExoPlayer can play → switch to ExoPlayer
-  other clean yangshipin HLS   → switch to ExoPlayer
-```
-
-ExoPlayer is only activated when `currentUseExoOnM3u8 == true && !exoPlayerActive && !isEncryptedWebM3u8 && !isGuangxiStream` with matching committed generation and channel PID.
-
-**ExoPlayer HTTP headers** must match desktop Chrome, otherwise the yangshipin server rejects or returns abnormal streams:
-
-```java
-DefaultHttpDataSource.Factory factory = new DefaultHttpDataSource.Factory()
-    .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/126.0.0.0 ...")
-    .setDefaultRequestProperties(Map.of(
-        "Referer",          "https://www.yangshipin.cn/",
-        "Origin",           "https://www.yangshipin.cn",
-        "Accept",           "*/*",
-        "Accept-Language",  "zh-CN,zh;q=0.9,en;q=0.8"
-    ));
-HlsMediaSource.Factory hlsFactory = new HlsMediaSource.Factory(factory)
-    .setAllowChunklessPreparation(true);
-```
-
-During ExoPlayer playback, WebView is hidden (`setVisibility(GONE)` + `onPause()`). On channel switch, ExoPlayer is released and WebView is restored.
-
-#### 2. Channel-Specific UA Strategy
-
-```java
-// Desktop Chrome UA (only for yangshipin.cn/tv/home?pid=*)
-DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-
-// Detection
-needsDesktopUA(url) = url.contains("yangshipin.cn/tv/home") && url.contains("pid=");
-
-// Switch in loadChannel
-settings.setUserAgentString(useDesktop ? DESKTOP_UA : null);  // null = system default mobile UA
-```
-
-Do not use desktop UA for all channels — `tv.cctv.com` mobile pages break with desktop UA (layout corruption or black screen).
-
-#### 3. Anti-Redirect Mechanism (Three Layers)
-
-Android WebView automatically adds `X-Requested-With: <package-name>`. The yangshipin server detects this and 302-redirects to `m.yangshipin.cn`, showing "channel removed".
-
-**Layer 1 — Header Override at Load Time** (`loadYangshipinWithHeaders`):
-
-```java
-Map<String, String> headers = new HashMap<>();
-headers.put("X-Requested-With", "");                    // Override with empty string
-headers.put("Referer", "https://www.yangshipin.cn/");   // Simulate in-site navigation
-headers.put("Accept", "text/html,application/xhtml+xml,...");
-headers.put("Sec-Fetch-Dest", "document");
-headers.put("Sec-Fetch-Mode", "navigate");
-headers.put("Sec-Fetch-Site", "same-origin");
-// ... other Sec-Fetch headers
-webView.loadUrl(url, headers);
-```
-
-**Layer 2 — `shouldOverrideUrlLoading`**: Intercept redirect to `m.yangshipin.cn`, reload desktop URL. Max 3 retries.
-
-**Layer 3 — `onPageStarted` / `onPageFinished`**: If the page loaded on the mobile domain, `handler.post()` a reload of the desktop URL (cannot call `loadUrl` directly inside `onPageStarted` — it disrupts the current load cycle; must `post`).
-
-**Reflection-based X-Requested-With removal** (`removeXRequestedWithHeader`): Some Chromium versions override the empty string from `additionalHttpHeaders` with the package name at the native layer. This method uses reflection to clear the internal `mRequestedWithHeader` field in `WebSettings`. Best-effort — any failure is silently ignored.
-
-#### 4. WebView Configuration
-
-```java
-settings.setJavaScriptEnabled(true);
-settings.setDomStorageEnabled(true);
-settings.setDatabaseEnabled(true);
-settings.setMediaPlaybackRequiresUserGesture(false);     // Allow autoplay
-settings.setMixedContentMode(MIXED_CONTENT_ALWAYS_ALLOW); // CCTV pages have mixed http resources
-settings.setLoadWithOverviewMode(true);
-settings.setUseWideViewPort(true);
-settings.setSupportZoom(false);
-settings.setBuiltInZoomControls(false);
-webView.setInitialScale(100);
-webView.setBackgroundColor(Color.TRANSPARENT);
-WebView.setWebContentsDebuggingEnabled(true);            // Chrome://inspect remote debugging
-```
-
-**LayerType strategy**: All channels use `LAYER_TYPE_HARDWARE`. CCTV-6 is fine because WebView is hidden (`GONE`) during ExoPlayer playback. Other channels (Guangxi DHYPlayer WebGL canvas and Yangshipin CMG WASM MSE 1080P playback) require hardware acceleration; using `LAYER_TYPE_SOFTWARE` disables WebGL and breaks video rendering.
-
-#### 5. JavaScript Injection System
-
-The following JS is injected in `onPageStarted` (not waiting for `onPageFinished` — CCTV pages have continuous heartbeats that may prevent `onPageFinished` from firing):
-
-**5.1 document.write Polyfill** (`injectDocumentWrite`)
-
-Chromium 53+ discards cross-site `<script>` tags inserted via `document.write` on slow connections (2G Intervention). CCTV's player startup chain uses this pattern to load libraries from `r.img.cctvpics.com`. Hook `document.write` to convert `<script src=...>` to `createElement('script')` async insertion.
-
-**5.2 m3u8 Capture** (`injectM3u8Capture`)
-
-Hook `XMLHttpRequest.open/send` and `fetch` to intercept m3u8 URLs from VDN API responses (`streamUrl` field). This complements `shouldInterceptRequest` — HLSP2P sends XHR from a Web Worker (not interceptable by Java), but VDN API calls come from the main thread and can be hooked.
-
-**5.3 CSS Injection + Fullscreen** (`injectFastLoading`)
-
-Injects CSS that:
-- Sets `<video>` to `position:fixed; width:100vw; height:100vh; z-index:999999; object-fit:contain`
-- Expands all player containers (`.video-js`, `#player`, `[id^=vodbox]`, `.video-con`, AliPlayer `#J_prismPlayer`, etc.) to 100vw/100vh
-- Hides all decorative elements (header/footer/nav/control bars/watermarks/big play buttons/posters/iframe ads)
-- Covers three page structures: CCTV mobile, Guangxi AliPlayer, yangshipin video.js
-
-**5.4 yangshipin-Specific Functions** (`_ysh_*` series)
-
-All functions start with `if(!_ysh_is())return;` — no effect on non-yangshipin pages.
-
-- `_ysh_is()`: Detects yangshipin page (checks host or DOM for `.video-js` / `[id^=vodbox]`)
-- `_ysh_forceVisibleDetach()`: Core function, 3 steps:
-  1. Hide `#app` root node (copyright page is inside `#app`; real `.video-js` is detached to body) + hide all loading/spinner/mask/overlay elements + traverse DOM to hide nodes containing "加载中/Loading" text
-  2. Detach `<video>`'s parent container (`.video-js` → `.video-con` → `[id^=vodbox]` by priority), `removeChild` + `insertBefore` to body first child, `position:fixed; z-index:2147483647`
-  3. `<video>` element itself: `position:relative; width:100%; height:100%` to fill parent, `pause()` + `play()` to trigger decoder rebind
-- `_ysh_fakeClickPlay()`: Simulate click on `.vjs-big-play-button` and `video` to bypass autoplay policy (runs once)
-- `_ysh_lockScroll()`: Lock scroll to (0,0)
-
-**5.5 Auto-Fullscreen Polling** (`injectAutoFullscreen`)
-
-Injected in both `onPageStarted` and `onPageFinished`. Runs `ForceFullscreen()` every 300ms for 30 seconds (100 iterations). Even if `<video>` is dynamically inserted by JS, it gets fullscreened immediately. Includes:
-- Trigger `video.webkitRequestFullscreen()` (HTML5 native fullscreen, handled by `onShowCustomView`)
-- Inline style to expand video + all parent containers `overflow:visible`
-- Hide video.js / AliPlayer / yangshipin decorations
-- Walk up video's parent chain forcing `overflow:visible; width:100vw; height:100vh`
-- Hide sibling elements with z-index >= 999990 (ad overlays)
-
-#### 6. White/Black Screen Detection & hls.js Fallback
-
-**Detection**: Uses `ScheduledExecutorService` (background thread — CCTV page heartbeats flood the main thread Handler, making `postDelayed` unreliable). Checks at 5s/10s/15s/20s/30s intervals.
-
-**Detection logic** (`doWhiteScreenCheck`):
-1. Inject diagnostic JS via `evaluateJavascript` — returns page state (video count, paused state, videoWidth/Height, readyState, currentSrc, HLSP2P/createLivePlayer existence, etc.)
-2. If `<video>` exists but `paused=true` → inject `video.play()`
-3. If 10s passed with no `<video>` and m3u8 was captured → inject hls.js fallback player
-
-**hls.js fallback** (`injectHlsPlayer`):
-- Load hls.js from jsdelivr (`cdn.jsdelivr.net/npm/hls.js@1.5.15`), fallback to unpkg CDN, then fallback to native `video.src = m3u8Url`
-- **Codec fix**: CCTV `.ts` streams report codec `avc1.64011f`, which `MediaSource.addSourceBuffer` rejects. Hook `MediaSource.prototype.addSourceBuffer` to replace `avc1.64XXXX` with `avc1.640028` (widely supported). Only affects type declaration, not actual decoding.
-
-#### 7. Channel List & Sorting
-
-`buildSortedChannelList()` creates `sortedChannelIndices`. CCTV channels sorted by channel number; non-CCTV channels (Guangxi) appended at the end. Channel list opens via OK key (left-side ScrollView), supports D-pad navigation and highlight selection.
-
-**Number key direct jump**: Press 0-9 keys, enter a 2-digit number within 3 seconds to jump to the corresponding channel index. `pendingNumber` StringBuilder buffers input with auto-timeout.
-
-#### 8. Remote Control & Touch Input
-
-| Action | Touch | Remote |
-|--------|-------|--------|
-| Previous channel | Swipe down | Up key |
-| Next channel | Swipe up | Down key |
-| Channel list | Tap | OK key |
-| Select channel | Tap item | D-pad + OK |
-| Number jump | — | Number keys 0-9 |
-
-Touch input via `GestureDetector`: single tap (`onSingleTapConfirmed`), swipe (`onFling`, threshold 100px + 100px/s). When channel list is visible, swipe navigates list items; otherwise switches channels.
-
-#### 9. HTML5 Fullscreen Handling
-
-`LoggingWebChromeClient` extends `WebChromeClient`, implementing `onShowCustomView` / `onHideCustomView` to handle `video.webkitRequestFullscreen()`. On fullscreen, CustomView is added to `rootContainer` and WebView is hidden; reversed on exit.
-
-#### 10. Console Log Interception
-
-`LoggingWebChromeClient.onConsoleMessage` intercepts all `console.log/warn/error`. Messages with `[CCTV6_` prefix are logged to logcat via `Log.i("CCTV-TV", msg)`. Key log tags:
-- `[CCTV6_STEP2_SEL]` — which parent container selector was hit during detach
-- `[CCTV6_STEP2_RECT]` — container dimensions after detach
-- `[CCTV6_VIDEO_0]` — video element state (rect/videoWidth/paused/muted/src etc.)
-- `[CCTV-HLS]` — hls.js fallback player logs
-
-#### 11. Domain Whitelist
-
-`isOfficialCctvUrl()` checks if a URL belongs to official domains. Whitelisted domains load inside WebView; others open in external browser:
-
-```
-cctv.com / cntv.cn / gxtv.cn / liangtv.cn / alicdn.com / aliyun.com /
-yangshipin.cn / ysp.cctv.cn / smtcdns.net / cctvpics.com
-```
-
-#### 12. Progress & Channel Hints
-
-`progressHint` (top-right TextView) only shows during loading progress changes (`onProgressChanged`), auto-hides after 3 seconds. `channelHint` (top-left) shows channel name on switch, auto-hides after 1.8 seconds.
-
-#### 13. Immersive Mode
-
-`enterImmersiveMode()`: Hides status bar and navigation bar via `WindowInsetsController` (API 30+) or `setSystemUiVisibility` (legacy). Re-enters immersive mode on `onWindowFocusChanged`. Android 9+ sets `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` for notch support.
-
----
-
-### Build
-
-```powershell
-.\gradlew.bat assembleDebug
-```
-
-Output: `app\build\outputs\apk\debug\app-debug.apk`
-
-### CI
-
-GitHub Actions (`.github/workflows/android-build.yml`): Auto-builds APK on push to master. JDK 17 + Android SDK 34 + Gradle 8.7. Download from Actions → Run → Artifacts (retained 30 days).
-
-### Debugging
-
-```powershell
-# App logs
-adb logcat -s "CCTV-TV"
-
-# WebView/Chromium logs
-adb logcat -s "CCTV-TV" WebView chromium
-
-# Chrome remote debugging
-# Open chrome://inspect in Chrome browser to debug WebView DOM/console/network
-```
+- **Language**: Java (no Kotlin dependency)
+- **SDK**: `minSdk 23` / `targetSdk 34`
+- **Dependencies**: `exoplayer-core:2.19.1` + `exoplayer-hls:2.19.1` only
+- **CI**: GitHub Actions (`.github/workflows/android-build.yml`) builds permanently signed `app-release.apk` on JDK 17 + Gradle 8.7 + Android SDK 34.

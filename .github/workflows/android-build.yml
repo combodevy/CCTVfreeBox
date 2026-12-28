@@ -7,28 +7,22 @@ on:
   workflow_dispatch:
 
 jobs:
-
   build:
-
     runs-on: ubuntu-latest
 
-    # 关闭 read-only 缓存,允许新构建覆盖旧缓存项
     env:
       GRADLE_OPTS: "-Dorg.gradle.daemon=false"
 
     steps:
-      # 下载代码
       - name: Checkout
         uses: actions/checkout@v4
 
-      # 安装 JDK 17
       - name: Setup JDK
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      # 防御性:删除 local.properties(避免 AGP 误用 Windows 本机 SDK 路径)
       - name: Remove local.properties if present
         run: |
           for f in local.properties app/local.properties; do
@@ -38,7 +32,6 @@ jobs:
             fi
           done
 
-      # 安装 Android SDK（显式指定 packages，避免 setup-android@v3 默认安装已废弃的 tools 包）
       - name: Setup Android SDK
         id: android-sdk
         uses: android-actions/setup-android@v3
@@ -46,68 +39,84 @@ jobs:
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
           accept-android-sdk-licenses: true
 
-      # 调试:确认 SDK 已正确安装(没有这一行,后面 AGP 静默失败时不知道原因)
-      - name: Verify Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          echo "--- platforms ---"
-          ls -la $ANDROID_HOME/platforms/ 2>&1
-          echo "--- build-tools ---"
-          ls -la $ANDROID_HOME/build-tools/ 2>&1
-          echo "--- aapt2 version ---"
-          $ANDROID_HOME/build-tools/34.0.0/aapt2 version 2>&1 || echo "aapt2 NOT FOUND"
-
-      # 彻底清理可能污染的构建/缓存
       - name: Clean previous build outputs
         run: |
           rm -rf app/build
           rm -rf .gradle
           rm -rf ~/.gradle/caches/build-cache-1
 
-      # 配置 Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-          # 关键:让缓存可写,新构建能覆盖旧的损坏缓存
           cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-          # 关闭 Gradle home 缓存,避免和构建缓存混淆
           gradle-home-cache-cleanup: true
 
-      # 给 gradlew 加执行位(从 Windows 提交会丢失 +x)
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      # 编译 Debug APK
-      # --rerun-tasks: 强制重跑所有 task,但 build cache 仍可写入(下次构建加速)
-      # --max-workers=4: GitHub runner 4 核并行
-      # --no-daemon: CI 上不必要
-      # --stacktrace: 出错时看堆栈
-      - name: Build APK
-        run: ./gradlew assembleDebug --no-daemon --rerun-tasks --max-workers=4 --stacktrace
-
-      # 调试:确认 APK 真的生成了
-      - name: Verify APK output
+      - name: Decode permanent signing keystore
+        id: signing
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
         run: |
-          ls -la app/build/outputs/apk/debug/ 2>&1
-          echo "---"
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
-          echo "APK file: $APK"
-          if [ -f "$APK" ]; then
-            echo "APK size: $(du -h $APK | cut -f1)"
-            echo "--- APK 内容列表 ---"
-            unzip -l "$APK" 2>&1 | head -30
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            KS_FILE="${RUNNER_TEMP}/cctvfreebox-release.keystore"
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$KS_FILE"
+            echo "keystore_path=$KS_FILE" >> "$GITHUB_OUTPUT"
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
+            echo "Permanent release signing keystore decoded."
           else
-            echo "::error::APK was not produced!"
-            exit 1
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::SIGNING_KEYSTORE_BASE64 secret not set; falling back to debug APK."
           fi
 
-      # 上传 APK
-      - name: Upload APK
+      - name: Build signed APK
+        env:
+          SIGNING_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.signing.outputs.has_signing }}" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon --rerun-tasks --max-workers=4 --stacktrace
+          else
+            ./gradlew assembleDebug --no-daemon --rerun-tasks --max-workers=4 --stacktrace
+          fi
+
+      - name: Verify APK output & signature
+        run: |
+          if [ "${{ steps.signing.outputs.has_signing }}" = "true" ]; then
+            APK="app/build/outputs/apk/release/app-release.apk"
+          else
+            APK="app/build/outputs/apk/debug/app-debug.apk"
+          fi
+          if [ ! -f "$APK" ]; then
+            echo "::error::APK was not produced at $APK!"
+            exit 1
+          fi
+          echo "APK file: $APK"
+          echo "APK size: $(du -h "$APK" | cut -f1)"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK"
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/cctvfreebox-release.keystore"
+
+      - name: Upload Release APK
+        if: steps.signing.outputs.has_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Debug APK (fallback)
+        if: steps.signing.outputs.has_signing != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
