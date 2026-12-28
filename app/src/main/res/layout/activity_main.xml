@@ -211,10 +211,21 @@
                 android:id="@+id/channel_drawer_count"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="共 20 套"
+                android:text="共 95 套"
                 android:textColor="#80FFFFFF"
                 android:textSize="12sp" />
         </LinearLayout>
+
+        <!-- 分类筛选栏：遥控器 ◀▶ 或点击直接切换 全部 / 央视 / 卫视 / 地方 -->
+        <LinearLayout
+            android:id="@+id/channel_category_tabs"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:paddingBottom="10dp" />
 
         <View
             android:layout_width="match_parent"
@@ -257,7 +268,7 @@
             android:paddingTop="10dp"
             android:paddingRight="12dp"
             android:paddingBottom="12dp"
-            android:text="▲▼ 选择   OK 播放   ◀/返回 关闭"
+            android:text="◀▶ 分类   ▲▼ 选台   OK 播放   返回 关闭"
             android:textColor="#73FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>

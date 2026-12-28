@@ -102,7 +102,7 @@ public final class MainActivity extends Activity {
             "  var lastLogKey='';" +
             "  var lastTextScanTs=0;" +
             "  function isYsh(){" +
-            "    try{return (location.host||'').indexOf('yangshipin')>=0||!!document.querySelector('video[id^=myvideo],.video-js,.video-con,[id*=vodbox]');}catch(e){return false;}" +
+            "    try{return (location.host||'').indexOf('yangshipin')>=0;}catch(e){return false;}" +
             "  }" +
             "  function lockScroll(){" +
             "    if(!isYsh())return;" +
@@ -258,8 +258,14 @@ public final class MainActivity extends Activity {
     // 左侧频道列表抽屉
     private LinearLayout channelDrawer;
     private TextView channelDrawerCount;
+    private LinearLayout channelCategoryTabs;
     private ScrollView channelListScroll;
     private LinearLayout channelListItems;
+    private static final String[] DRAWER_CATEGORIES = {
+            "全部", Channel.CAT_CCTV, Channel.CAT_WEISHI, Channel.CAT_LOCAL
+    };
+    private int selectedCategoryIndex = 0;
+    private final List<Integer> visibleDrawerIndices = new ArrayList<>();
 
     // 居中数字直跳卡片
     private LinearLayout numberInputBox;
@@ -354,6 +360,7 @@ public final class MainActivity extends Activity {
 
         channelDrawer = findViewById(R.id.channel_drawer);
         channelDrawerCount = findViewById(R.id.channel_drawer_count);
+        channelCategoryTabs = findViewById(R.id.channel_category_tabs);
         channelListScroll = findViewById(R.id.channel_list_scroll);
         channelListItems = findViewById(R.id.channel_list_items);
 
@@ -630,11 +637,11 @@ public final class MainActivity extends Activity {
             private boolean handleOverrideUrlLoading(String url) {
                 if (url == null || "about:blank".equals(url)) return false;
                 if (isMobileYangshipinDomain(url) && expectedOfficialUrl != null
-                        && needsDesktopUA(expectedOfficialUrl)) {
+                        && isYangshipinDesktopUrl(expectedOfficialUrl)) {
                     if (redirectRetryCount < MAX_REDIRECT_RETRY) {
                         redirectRetryCount++;
                         Log.w(TAG, "拦截到跳 m.yangshipin.cn, 重试第 " + redirectRetryCount + " 次 -> " + expectedOfficialUrl);
-                        loadYangshipinWithHeaders(expectedOfficialUrl);
+                        loadDesktopPageWithHeaders(expectedOfficialUrl);
                         return true;
                     } else {
                         Log.e(TAG, "防重定向重试已达 " + MAX_REDIRECT_RETRY + " 次上限, 放行");
@@ -661,14 +668,14 @@ public final class MainActivity extends Activity {
                 if (url == null || "about:blank".equals(url) || exoPlayerActive) return;
                 Log.d(TAG, "onPageStarted -> " + shortenUrl(url));
                 if (isMobileYangshipinDomain(url) && expectedOfficialUrl != null
-                        && needsDesktopUA(expectedOfficialUrl) && redirectRetryCount < MAX_REDIRECT_RETRY) {
+                        && isYangshipinDesktopUrl(expectedOfficialUrl) && redirectRetryCount < MAX_REDIRECT_RETRY) {
                     redirectRetryCount++;
                     Log.w(TAG, "onPageStarted 发现被重定向到 m.yangshipin.cn, 重试第 " + redirectRetryCount + " 次");
                     final int gen = loadGeneration;
                     final String target = expectedOfficialUrl;
                     handler.post(() -> {
                         if (!isDestroyed && gen == loadGeneration && !exoPlayerActive) {
-                            loadYangshipinWithHeaders(target);
+                            loadDesktopPageWithHeaders(target);
                         }
                     });
                     return;
@@ -699,14 +706,14 @@ public final class MainActivity extends Activity {
                 if (url == null || "about:blank".equals(url) || exoPlayerActive) return;
                 Log.d(TAG, "onPageFinished -> " + shortenUrl(url));
                 if (isMobileYangshipinDomain(url) && expectedOfficialUrl != null
-                        && needsDesktopUA(expectedOfficialUrl) && redirectRetryCount < MAX_REDIRECT_RETRY) {
+                        && isYangshipinDesktopUrl(expectedOfficialUrl) && redirectRetryCount < MAX_REDIRECT_RETRY) {
                     redirectRetryCount++;
                     Log.w(TAG, "onPageFinished 仍在 m.yangshipin.cn, 第 " + redirectRetryCount + " 次重加载");
                     final int gen = loadGeneration;
                     final String target = expectedOfficialUrl;
                     handler.postDelayed(() -> {
                         if (!isDestroyed && gen == loadGeneration && !exoPlayerActive) {
-                            loadYangshipinWithHeaders(target);
+                            loadDesktopPageWithHeaders(target);
                         }
                     }, 300);
                     return;
@@ -1049,7 +1056,7 @@ public final class MainActivity extends Activity {
                 "    'iframe{display:none!important}'+" +
                 "    'video,#h5player_player,video[id^=myvideo]{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;width:100vw!important;height:100vh!important;min-width:100vw!important;min-height:100vh!important;left:0!important;top:0!important;z-index:999999!important;object-fit:contain!important;background:#000!important;transform:translateZ(0)!important;backface-visibility:hidden!important}'+" +
                 "    'video::-webkit-media-controls,video::-webkit-media-controls-enclosure,video::-webkit-media-controls-start-playback-button{display:none!important;opacity:0!important;-webkit-appearance:none!important}'+" +
-                "    '.vjs-big-play-button,.vjs-poster,.vjs-control-bar,.vjs-text-track-display,.vjs-error-display,.vjs-loading-spinner,.vjs-modal-dialog{display:none!important;opacity:0!important;visibility:hidden!important}'+" +
+                "    '.vjs-big-play-button,.vjs-poster,.vjs-control-bar,.vjs-text-track-display,.vjs-error-display,.vjs-loading-spinner,.vjs-modal-dialog,.xgplayer-controls,.dplayer-controller,.kk-player-control{display:none!important;opacity:0!important;visibility:hidden!important}'+" +
                 "    '#player,#player_container,.video_box,.video_flash,.video_left,#J_prismPlayer,#prismPlayer,.prism-player,#cmgPlayer,.CMGPlayer,.ysp-player,.tv-player-wrap,.player-main-wrap,.txp_container,.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,[id^=vodbox],.video-con,.video-js{overflow:visible!important;width:100vw!important;height:100vh!important}'+" +
                 "    '.video_right,.video_btnBar,.bg_top_h_tile,.bg_top_owner,.bg_bottom_h_tile,header,footer,nav,.vspace,.column_wrapper,.nav,.topbar,.sitemap,.shares,'+" +
                 "    '.prism-controlbar,.prism-big-play-btn,.prism-cover,.prism-watermark,.prism-live-tip,.prism-info-panel,.prism-fullscreen-btn,'+" +
@@ -1478,26 +1485,36 @@ public final class MainActivity extends Activity {
                 + " | UA=" + (useDesktop ? "DESKTOP" : "MOBILE") + " | url=" + channel.officialUrl);
         webView.getSettings().setUserAgentString(useDesktop ? DESKTOP_UA : null);
         if (useDesktop) {
-            loadYangshipinWithHeaders(channel.officialUrl);
+            loadDesktopPageWithHeaders(channel.officialUrl);
         } else {
             webView.loadUrl(channel.officialUrl);
         }
         scheduleWhiteScreenCheck();
     }
 
-    private void loadYangshipinWithHeaders(String url) {
+    private void loadDesktopPageWithHeaders(String url) {
+        String referer = "https://www.yangshipin.cn/";
+        try {
+            URI u = new URI(url);
+            if (u.getScheme() != null && u.getHost() != null) {
+                referer = u.getScheme() + "://" + u.getHost() + "/";
+            }
+        } catch (Exception ignored) {
+        }
         Map<String, String> headers = new HashMap<>();
         headers.put("X-Requested-With", "");
-        headers.put("Referer", "https://www.yangshipin.cn/");
+        headers.put("Referer", referer);
         headers.put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7");
         headers.put("Accept-Language", "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7");
-        headers.put("Cache-Control", "max-age=0");
-        headers.put("Sec-Fetch-Dest", "document");
-        headers.put("Sec-Fetch-Mode", "navigate");
-        headers.put("Sec-Fetch-Site", "same-origin");
-        headers.put("Sec-Fetch-User", "?1");
-        headers.put("Upgrade-Insecure-Requests", "1");
-        Log.i(TAG, "loadYangshipinWithHeaders -> " + url);
+        if (isYangshipinDesktopUrl(url)) {
+            headers.put("Cache-Control", "max-age=0");
+            headers.put("Sec-Fetch-Dest", "document");
+            headers.put("Sec-Fetch-Mode", "navigate");
+            headers.put("Sec-Fetch-Site", "same-origin");
+            headers.put("Sec-Fetch-User", "?1");
+            headers.put("Upgrade-Insecure-Requests", "1");
+        }
+        Log.i(TAG, "loadDesktopPageWithHeaders -> " + url);
         webView.loadUrl(url, headers);
     }
 
@@ -1625,7 +1642,7 @@ public final class MainActivity extends Activity {
                 webView.clearCache(false);
             }
             if (needsDesktopUA(target)) {
-                loadYangshipinWithHeaders(target);
+                loadDesktopPageWithHeaders(target);
             } else {
                 webView.loadUrl(target);
             }
@@ -1736,7 +1753,7 @@ public final class MainActivity extends Activity {
             boolean canFallbackHls = capturedM3u8Url != null
                     && !capturedM3u8Url.contains("_web.m3u8")
                     && !hlsPlayerInjected;
-            boolean isYangshipin = expectedOfficialUrl != null && needsDesktopUA(expectedOfficialUrl);
+            boolean isYangshipin = expectedOfficialUrl != null && isYangshipinDesktopUrl(expectedOfficialUrl);
             if (state.startsWith("NO_VIDEO")) {
                 Log.w(TAG, "=== 白屏诊断(" + elapsedMs + "ms) ===\n" + state);
                 boolean isCompleteNoVideo = state.contains("RS=complete") && state.contains("videos=0");
@@ -1878,18 +1895,23 @@ public final class MainActivity extends Activity {
                 }
                 return true;
             }
-            // 左键：列表可见时关闭列表；正常观看时一键回看上一个频道
+            // 左键：列表可见时切换上一个分类；正常观看时一键回看上一个频道
             if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
                 if (channelListVisible) {
-                    hideChannelList();
+                    switchDrawerCategory(-1);
+                    resetDrawerAutoHide();
                 } else {
                     switchToPreviousChannel();
                 }
                 return true;
             }
-            // 右键：列表关闭时一键刷新当前频道
+            // 右键：列表可见时切换下一个分类；列表关闭时一键刷新当前频道
             if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                if (!channelListVisible) {
+                if (channelListVisible) {
+                    switchDrawerCategory(1);
+                    resetDrawerAutoHide();
+                    return true;
+                } else {
                     reloadCurrentChannel();
                     return true;
                 }
@@ -1899,10 +1921,12 @@ public final class MainActivity extends Activity {
                     || code == KeyEvent.KEYCODE_CHANNEL_DOWN
                     || code == KeyEvent.KEYCODE_PAGE_UP) {
                 if (channelListVisible) {
-                    int n = sortedChannelIndices.size();
-                    selectedListIndex = (selectedListIndex - 1 + n) % n;
-                    updateListHighlight();
-                    resetDrawerAutoHide();
+                    int n = visibleDrawerIndices.size();
+                    if (n > 0) {
+                        selectedListIndex = (selectedListIndex - 1 + n) % n;
+                        updateListHighlight();
+                        resetDrawerAutoHide();
+                    }
                 } else {
                     switchRelativeChannel(-1);
                 }
@@ -1913,10 +1937,12 @@ public final class MainActivity extends Activity {
                     || code == KeyEvent.KEYCODE_CHANNEL_UP
                     || code == KeyEvent.KEYCODE_PAGE_DOWN) {
                 if (channelListVisible) {
-                    int n = sortedChannelIndices.size();
-                    selectedListIndex = (selectedListIndex + 1) % n;
-                    updateListHighlight();
-                    resetDrawerAutoHide();
+                    int n = visibleDrawerIndices.size();
+                    if (n > 0) {
+                        selectedListIndex = (selectedListIndex + 1) % n;
+                        updateListHighlight();
+                        resetDrawerAutoHide();
+                    }
                 } else {
                     switchRelativeChannel(1);
                 }
@@ -2110,6 +2136,12 @@ public final class MainActivity extends Activity {
                 public void onPlayerError(PlaybackException error) {
                     String err = "ERR code=" + error.errorCode + " " + error.getMessage();
                     Log.e(TAG, "[EXOPLAYER_ERR] " + err, error);
+                    if (loadingOverlayVisible && autoReloadCount < 1 && !isDestroyed
+                            && !pausedByLifecycle && gen == loadGeneration && expectedOfficialUrl != null) {
+                        releaseExoPlayer();
+                        triggerChannelAutoRetry(gen, "流连接异常，正在重新获取信号...");
+                        return;
+                    }
                     if (loadingOverlayVisible) {
                         loadingSpinner.setVisibility(View.GONE);
                         loadingStatusText.setText("播放出错 (" + error.errorCode + ")，按 ▶ 重试或 ▲▼ 换台");
@@ -2141,7 +2173,7 @@ public final class MainActivity extends Activity {
             Log.e(TAG, "[EXOPLAYER_ERR] 创建 ExoPlayer 失败: " + t.getMessage(), t);
             releaseExoPlayer();
             if (expectedOfficialUrl != null && !isDestroyed) {
-                loadYangshipinWithHeaders(expectedOfficialUrl);
+                loadDesktopPageWithHeaders(expectedOfficialUrl);
             }
             showStatusToast("原生播放器初始化失败，已切回网页播放");
         }
@@ -2269,23 +2301,72 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void showChannelList() {
-        handler.removeCallbacks(hideChannelHint);
-        channelHintBox.animate().cancel();
-        channelHintBox.setVisibility(View.GONE);
-        channelHintBox.setAlpha(1f);
+    private void switchDrawerCategory(int delta) {
+        int n = DRAWER_CATEGORIES.length;
+        selectedCategoryIndex = ((selectedCategoryIndex + delta) % n + n) % n;
+        renderCategoryTabs();
+        rebuildDrawerListItems();
+        updateListHighlight();
+    }
 
+    private void renderCategoryTabs() {
+        if (channelCategoryTabs == null) return;
+        channelCategoryTabs.removeAllViews();
+        int padH = dpToPx(10);
+        int padV = dpToPx(5);
+        int gap = dpToPx(6);
+        for (int i = 0; i < DRAWER_CATEGORIES.length; i++) {
+            final int catIdx = i;
+            boolean active = (i == selectedCategoryIndex);
+            TextView tab = new TextView(this);
+            tab.setText(DRAWER_CATEGORIES[i]);
+            tab.setTextSize(12);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(padH, padV, padH, padV);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < DRAWER_CATEGORIES.length - 1) lp.rightMargin = gap;
+            tab.setLayoutParams(lp);
+            if (active) {
+                tab.setBackgroundResource(R.drawable.bg_channel_item_selected);
+                tab.setTextColor(Color.parseColor("#FF0B0F19"));
+                tab.setTypeface(null, Typeface.BOLD);
+            } else {
+                tab.setBackgroundResource(R.drawable.bg_channel_badge);
+                tab.setTextColor(Color.parseColor("#CCFFFFFF"));
+                tab.setTypeface(null, Typeface.NORMAL);
+            }
+            tab.setClickable(true);
+            tab.setOnClickListener(v -> {
+                selectedCategoryIndex = catIdx;
+                renderCategoryTabs();
+                rebuildDrawerListItems();
+                updateListHighlight();
+                resetDrawerAutoHide();
+            });
+            channelCategoryTabs.addView(tab);
+        }
+    }
+
+    private void rebuildDrawerListItems() {
         if (sortedChannelIndices == null) buildSortedChannelList();
         channelListItems.removeAllViews();
+        visibleDrawerIndices.clear();
         selectedListIndex = 0;
+
+        String activeCat = DRAWER_CATEGORIES[selectedCategoryIndex];
+        boolean showAll = "全部".equals(activeCat);
         int padH = dpToPx(14);
         int padV = dpToPx(11);
         int rowGap = dpToPx(4);
 
         for (int i = 0; i < sortedChannelIndices.size(); i++) {
-            final int listPos = i;
             int origIdx = sortedChannelIndices.get(i);
             Channel ch = ChannelCatalog.CHANNELS.get(origIdx);
+            if (!showAll && !activeCat.equals(ch.category)) continue;
+
+            final int listPos = visibleDrawerIndices.size();
+            visibleDrawerIndices.add(origIdx);
             boolean isPlaying = (origIdx == channelIndex);
 
             LinearLayout row = new LinearLayout(this);
@@ -2327,10 +2408,25 @@ public final class MainActivity extends Activity {
             row.addView(liveTv);
 
             if (isPlaying) {
-                selectedListIndex = i;
+                selectedListIndex = listPos;
             }
             channelListItems.addView(row);
         }
+
+        channelDrawerCount.setText(showAll
+                ? ("共 " + visibleDrawerIndices.size() + " 套")
+                : (activeCat + " " + visibleDrawerIndices.size() + " 套"));
+    }
+
+    private void showChannelList() {
+        handler.removeCallbacks(hideChannelHint);
+        channelHintBox.animate().cancel();
+        channelHintBox.setVisibility(View.GONE);
+        channelHintBox.setAlpha(1f);
+
+        selectedCategoryIndex = 0;
+        renderCategoryTabs();
+        rebuildDrawerListItems();
 
         channelDrawer.animate().cancel();
         channelDrawer.setAlpha(0f);
@@ -2386,11 +2482,11 @@ public final class MainActivity extends Activity {
     }
 
     private void selectChannelFromList() {
-        if (sortedChannelIndices == null || selectedListIndex < 0 || selectedListIndex >= sortedChannelIndices.size()) {
+        if (selectedListIndex < 0 || selectedListIndex >= visibleDrawerIndices.size()) {
             hideChannelList();
             return;
         }
-        int origIdx = sortedChannelIndices.get(selectedListIndex);
+        int origIdx = visibleDrawerIndices.get(selectedListIndex);
         hideChannelList();
         loadChannel(origIdx);
     }
@@ -2485,14 +2581,37 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private boolean needsDesktopUA(String url) {
+    private boolean isYangshipinDesktopUrl(String url) {
         if (url == null) return false;
         String lc = url.toLowerCase(Locale.ROOT);
         return lc.contains("yangshipin.cn/tv/home") && lc.contains("pid=");
     }
 
+    private boolean needsDesktopUA(String url) {
+        if (url == null) return false;
+        String lc = url.toLowerCase(Locale.ROOT);
+        if (isYangshipinDesktopUrl(lc)) return true;
+        return lc.contains("gdtv.cn/")
+                || lc.contains("cztv.com/")
+                || lc.contains("live.fjtv.net/")
+                || lc.contains("hebtv.com/")
+                || lc.contains("hebrts.cn/")
+                || lc.contains("sxrtv.com/")
+                || lc.contains("live.kankanews.com/");
+    }
+
     private boolean needsExoPlayerOnM3u8(String url) {
-        return needsDesktopUA(url);
+        if (url == null) return false;
+        String lc = url.toLowerCase(Locale.ROOT);
+        if (isYangshipinDesktopUrl(lc)) return true;
+        // 广东/浙江/福建/河北/山西官方页均返回纯净 HTTPS HLS 流，拦截后交 ExoPlayer 原生硬解
+        // 上海看看新闻 CDN 带浏览器防盗链校验，留在 WebView 内无边框全屏播放
+        return lc.contains("gdtv.cn/")
+                || lc.contains("cztv.com/")
+                || lc.contains("live.fjtv.net/")
+                || lc.contains("hebtv.com/")
+                || lc.contains("hebrts.cn/")
+                || lc.contains("sxrtv.com/");
     }
 
     private static String extractQueryParam(String url, String key) {
@@ -2553,6 +2672,39 @@ public final class MainActivity extends Activity {
                 }
                 return true;
             }
+            if (h2.endsWith("gdtv.cn")) {
+                if (!h1.endsWith("gdtv.cn")) return false;
+                String p1 = u1.getPath() != null ? u1.getPath().replaceAll("/+$", "") : "";
+                String p2 = u2.getPath() != null ? u2.getPath().replaceAll("/+$", "") : "";
+                return p2.isEmpty() || p1.equalsIgnoreCase(p2);
+            }
+            if (h2.endsWith("cztv.com")) {
+                if (!h1.endsWith("cztv.com")) return false;
+                String p1 = u1.getPath() != null ? u1.getPath().replaceAll("/+$", "") : "";
+                String p2 = u2.getPath() != null ? u2.getPath().replaceAll("/+$", "") : "";
+                return p2.isEmpty() || p1.equalsIgnoreCase(p2);
+            }
+            if (h2.endsWith("fjtv.net")) {
+                if (!h1.endsWith("fjtv.net")) return false;
+                String p1 = u1.getPath() != null ? u1.getPath().replaceAll("/+$", "") : "";
+                String p2 = u2.getPath() != null ? u2.getPath().replaceAll("/+$", "") : "";
+                return p2.isEmpty() || p1.equalsIgnoreCase(p2);
+            }
+            if (h2.endsWith("kankanews.com")) {
+                if (!h1.endsWith("kankanews.com")) return false;
+                String id1 = extractQueryParam(currentUrl, "id");
+                String id2 = extractQueryParam(targetUrl, "id");
+                return id2 == null || id1 == null || id2.equals(id1);
+            }
+            if (h2.endsWith("hebtv.com") || h2.endsWith("hebrts.cn")) {
+                if (!h1.endsWith("hebtv.com") && !h1.endsWith("hebrts.cn")) return false;
+                String idx1 = extractQueryParam(currentUrl, "index");
+                String idx2 = extractQueryParam(targetUrl, "index");
+                return idx2 == null || idx1 == null || idx2.equals(idx1);
+            }
+            if (h2.endsWith("sxrtv.com")) {
+                return h1.endsWith("sxrtv.com");
+            }
             return h1.equals(h2);
         } catch (Exception ignored) {
             return false;
@@ -2583,6 +2735,16 @@ public final class MainActivity extends Activity {
             if (host.equals("yangshipin.cn") || host.endsWith(".yangshipin.cn")) return true;
             if (host.equals("ysp.cctv.cn") || host.endsWith(".ysp.cctv.cn")) return true;
             if (host.equals("smtcdns.net") || host.endsWith(".smtcdns.net")) return true;
+            if (host.equals("kankanews.com") || host.endsWith(".kankanews.com")) return true;
+            if (host.equals("kksmg.com") || host.endsWith(".kksmg.com")) return true;
+            if (host.equals("statickksmg.com") || host.endsWith(".statickksmg.com")) return true;
+            if (host.equals("gdtv.cn") || host.endsWith(".gdtv.cn")) return true;
+            if (host.equals("itouchtv.cn") || host.endsWith(".itouchtv.cn")) return true;
+            if (host.equals("cztv.com") || host.endsWith(".cztv.com")) return true;
+            if (host.equals("fjtv.net") || host.endsWith(".fjtv.net")) return true;
+            if (host.equals("hebtv.com") || host.endsWith(".hebtv.com")) return true;
+            if (host.equals("hebrts.cn") || host.endsWith(".hebrts.cn")) return true;
+            if (host.equals("sxrtv.com") || host.endsWith(".sxrtv.com")) return true;
             return false;
         } catch (Exception ignored) {
             return false;
