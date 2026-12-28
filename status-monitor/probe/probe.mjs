@@ -4,10 +4,18 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_CATALOG_PATH = path.resolve(
-  __dirname,
-  "../../app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java"
-);
+function resolveDefaultCatalogPath() {
+  if (process.env.CATALOG_PATH && fs.existsSync(process.env.CATALOG_PATH)) {
+    return process.env.CATALOG_PATH;
+  }
+  const localCopy = path.resolve(__dirname, "ChannelCatalog.java");
+  if (fs.existsSync(localCopy)) return localCopy;
+  return path.resolve(
+    __dirname,
+    "../../app/src/main/java/com/example/cctvofficialnavigator/ChannelCatalog.java"
+  );
+}
+const DEFAULT_CATALOG_PATH = resolveDefaultCatalogPath();
 
 // Always strip proxy environment variables so probes test direct China network.
 for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) {

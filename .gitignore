@@ -36,3 +36,4 @@ Thumbs.db
 node_modules/
 status-monitor/worker/public/snapshot.json
 status-monitor/probe/.chrome_probe_*
+status-monitor/probe/fc-deploy.zip
