@@ -30,3 +30,9 @@ debug-*.md
 # OS files
 .DS_Store
 Thumbs.db
+
+# Status monitor runtime artifacts
+.wrangler/
+node_modules/
+status-monitor/worker/public/snapshot.json
+status-monitor/probe/.chrome_probe_*

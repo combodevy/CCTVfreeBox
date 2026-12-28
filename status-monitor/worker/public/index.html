@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CCTVfreeBox 直播频道实时状态面板</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --bg-elev: #111827;
+      --card: rgba(20, 28, 46, 0.85);
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(251, 191, 36, 0.38);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --accent: #fbbf24;
+      --ok: #10b981;
+      --ok-soft: rgba(16, 185, 129, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --down: #ef4444;
+      --down-soft: rgba(239, 68, 68, 0.16);
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(1000px 420px at 15% -10%, rgba(251, 191, 36, 0.12), transparent 60%),
+        radial-gradient(900px 420px at 90% 0%, rgba(16, 185, 129, 0.1), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 18px 64px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+      margin-bottom: 22px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 40px; height: 40px; border-radius: 11px;
+      background: linear-gradient(135deg, #fbbf24, #f59e0b);
+      color: #0b101b; font-weight: 800; font-size: 16px;
+      display: grid; place-items: center; letter-spacing: -0.5px;
+      box-shadow: 0 8px 24px rgba(251, 191, 36, 0.22);
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.2px; }
+    .subtitle { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      background: rgba(255,255,255,0.05); color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 13px; font-size: 13px; cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { background: rgba(255,255,255,0.1); border-color: rgba(148,163,184,0.3); }
+
+    .hero {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 20px 22px; margin-bottom: 18px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px;
+      backdrop-filter: blur(12px);
+    }
+    .hero-left { display: flex; align-items: center; gap: 14px; }
+    .pulse {
+      width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
+      background: var(--ok); box-shadow: 0 0 0 0 rgba(16,185,129,0.55);
+      animation: pulse 2s infinite;
+    }
+    .pulse.warn { background: var(--warn); box-shadow: 0 0 0 0 rgba(245,158,11,0.55); }
+    .pulse.down { background: var(--down); box-shadow: 0 0 0 0 rgba(239,68,68,0.55); }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(16,185,129,0.5); }
+      70% { box-shadow: 0 0 0 10px rgba(16,185,129,0); }
+      100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); }
+    }
+    .hero-title { font-size: 19px; font-weight: 700; }
+    .hero-meta { color: var(--muted); font-size: 12.5px; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 12px; }
+    .stats { display: flex; gap: 10px; flex-wrap: wrap; }
+    .stat-pill {
+      background: rgba(15, 23, 42, 0.7); border: 1px solid var(--border);
+      border-radius: 10px; padding: 8px 14px; min-width: 88px; text-align: center;
+    }
+    .stat-num { font-size: 20px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .stat-label { font-size: 11px; color: var(--muted); margin-top: 1px; }
+    .c-ok { color: var(--ok); } .c-warn { color: var(--warn); } .c-down { color: var(--down); }
+
+    .notice {
+      background: rgba(251, 191, 36, 0.08); border: 1px solid rgba(251, 191, 36, 0.22);
+      border-radius: 12px; padding: 11px 16px; margin-bottom: 18px;
+      color: #fde68a; font-size: 13px; display: flex; align-items: center; gap: 10px;
+    }
+
+    .platforms {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 10px; margin-bottom: 20px;
+    }
+    .plat-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .plat-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .plat-name { font-size: 13.5px; font-weight: 600; }
+    .plat-ratio { font-size: 12px; font-family: ui-monospace, monospace; color: var(--muted); }
+    .plat-bar { height: 4px; background: rgba(148,163,184,0.16); border-radius: 99px; margin-top: 9px; overflow: hidden; }
+    .plat-bar > span { display: block; height: 100%; border-radius: 99px; background: var(--ok); }
+
+    .toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 14px;
+    }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab {
+      background: rgba(255,255,255,0.04); color: var(--muted);
+      border: 1px solid var(--border); border-radius: 9px;
+      padding: 6px 13px; font-size: 13px; cursor: pointer;
+    }
+    .tab.active {
+      background: var(--accent); color: #0b101b; border-color: var(--accent); font-weight: 700;
+    }
+    .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .search {
+      background: rgba(15, 23, 42, 0.8); color: var(--text);
+      border: 1px solid var(--border); border-radius: 9px;
+      padding: 7px 12px; font-size: 13px; width: 200px; outline: none;
+    }
+    .search:focus { border-color: var(--border-strong); }
+
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .row {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 16px;
+      display: grid;
+      grid-template-columns: 44px minmax(150px, 1.4fr) minmax(120px, 1fr) 156px 96px 74px;
+      align-items: center; gap: 12px;
+    }
+    .row:hover { border-color: rgba(148, 163, 184, 0.28); }
+    .ch-num {
+      font-family: ui-monospace, monospace; font-size: 13px; font-weight: 700;
+      color: var(--accent); background: rgba(251, 191, 36, 0.1);
+      border: 1px solid rgba(251, 191, 36, 0.22); border-radius: 7px;
+      text-align: center; padding: 3px 0;
+    }
+    .ch-main { min-width: 0; }
+    .ch-name { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ch-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ch-detail { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bars { display: flex; align-items: center; gap: 2px; height: 22px; }
+    .bar-seg {
+      width: 4.5px; height: 18px; border-radius: 2px; background: rgba(148,163,184,0.18);
+      transition: transform 0.12s;
+    }
+    .bar-seg.o { background: var(--ok); }
+    .bar-seg.d { background: var(--warn); }
+    .bar-seg.x { background: var(--down); }
+    .bar-seg:hover { transform: scaleY(1.22); }
+    .badge {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 99px;
+      white-space: nowrap;
+    }
+    .badge.ok { background: var(--ok-soft); color: #34d399; }
+    .badge.degraded { background: var(--warn-soft); color: #fbbf24; }
+    .badge.down { background: var(--down-soft); color: #f87171; }
+    .fb-btn {
+      background: transparent; color: var(--muted); border: 1px solid var(--border);
+      border-radius: 8px; padding: 5px 8px; font-size: 11.5px; cursor: pointer;
+      white-space: nowrap;
+    }
+    .fb-btn:hover { color: var(--text); border-color: rgba(248, 113, 113, 0.5); }
+    .fb-btn.has-fb { border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
+
+    .empty {
+      background: var(--card); border: 1px dashed var(--border); border-radius: var(--radius);
+      padding: 40px 24px; text-align: center; color: var(--muted);
+    }
+    footer {
+      margin-top: 32px; text-align: center; color: var(--dim); font-size: 12px;
+    }
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; z-index: 50;
+      background: #1e293b; color: #fff; border: 1px solid var(--border-strong);
+      border-radius: 10px; padding: 10px 16px; font-size: 13px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45); display: none;
+    }
+
+    @media (max-width: 820px) {
+      .row { grid-template-columns: 40px 1fr auto; gap: 8px 10px; }
+      .ch-detail, .bars { display: none; }
+      .fb-btn { grid-column: 3; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo">TV</div>
+        <div>
+          <h1>CCTVfreeBox 频道实时状态</h1>
+          <div class="subtitle">中国大陆真实节点定时探测 · 零自建服务器 · 仅反映各广电官方源状态</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="btn" id="refreshBtn">↻ 立即刷新</button>
+        <a class="btn" href="https://github.com/combodevy/CCTVfreeBox" target="_blank" rel="noopener">GitHub 仓库</a>
+      </div>
+    </header>
+
+    <section class="hero" id="hero">
+      <div class="hero-left">
+        <span class="pulse" id="heroDot"></span>
+        <div>
+          <div class="hero-title" id="heroTitle">正在获取最新探测结果...</div>
+          <div class="hero-meta" id="heroMeta"></div>
+        </div>
+      </div>
+      <div class="stats" id="heroStats"></div>
+    </section>
+
+    <div class="notice">
+      <span>ℹ</span>
+      <span>说明：CCTV-1、福建综合、海峡卫视等频道在部分影视剧/赛事时段可能出现官方版权屏蔽提示，属广电官网正常限制，非软件故障。</span>
+    </div>
+
+    <section class="platforms" id="platforms"></section>
+
+    <div class="toolbar">
+      <div class="tabs" id="catTabs"></div>
+      <div class="filters">
+        <button class="tab" id="onlyIssuesBtn">仅看异常</button>
+        <input class="search" id="searchInput" type="search" placeholder="搜索频道名 / 平台..." />
+      </div>
+    </div>
+
+    <main class="list" id="channelList"></main>
+
+    <footer>
+      状态面板由 Cloudflare Workers + KV 托管，数据由中国大陆节点定时探针上报，每 60 秒自动刷新页面。
+    </footer>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const CATS = ["全部", "央视", "卫视", "地方"];
+    let state = {
+      data: null,
+      cat: "全部",
+      onlyIssues: false,
+      query: "",
+    };
+
+    function fmtAgo(ts) {
+      if (!ts) return "未知";
+      const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (diff < 60) return `${diff} 秒前`;
+      if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+      if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+      return `${Math.floor(diff / 86400)} 天前`;
+    }
+
+    function fmtTime(ts) {
+      if (!ts) return "";
+      const d = new Date(ts);
+      const p = (n) => String(n).padStart(2, "0");
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 2600);
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    async function loadStatus() {
+      try {
+        let res = await fetch("/api/status", { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        state.data = await res.json();
+      } catch {
+        // Fallback to local snapshot.json when previewing statically
+        try {
+          const r2 = await fetch("./snapshot.json", { cache: "no-store" });
+          if (r2.ok) {
+            const latest = await r2.json();
+            state.data = { initialized: true, latest, history: [], feedback: {} };
+          } else {
+            state.data = { initialized: false, latest: null, history: [], feedback: {} };
+          }
+        } catch {
+          state.data = { initialized: false, latest: null, history: [], feedback: {} };
+        }
+      }
+      render();
+    }
+
+    function render() {
+      const d = state.data;
+      const heroDot = document.getElementById("heroDot");
+      const heroTitle = document.getElementById("heroTitle");
+      const heroMeta = document.getElementById("heroMeta");
+      const heroStats = document.getElementById("heroStats");
+      const platEl = document.getElementById("platforms");
+      const listEl = document.getElementById("channelList");
+
+      renderTabs();
+
+      if (!d || !d.initialized || !d.latest) {
+        heroDot.className = "pulse warn";
+        heroTitle.textContent = "等待中国大陆探针上报首份数据";
+        heroMeta.textContent = "配置完国内探针（腾讯 CNB / 阿里云 FC）后，面板将自动显示 95 套频道实时状态。";
+        heroStats.innerHTML = "";
+        platEl.innerHTML = "";
+        listEl.innerHTML = `<div class="empty">尚无探测快照。可运行 <code>node status-monitor/probe/probe.mjs</code> 推送首份国内实测数据。</div>`;
+        return;
+      }
+
+      const latest = d.latest;
+      const sum = latest.summary || { total: 0, ok: 0, degraded: 0, down: 0 };
+      const staleMin = Math.floor((Date.now() - latest.checkedAt) / 60000);
+
+      if (sum.down === 0 && sum.degraded === 0) {
+        heroDot.className = "pulse";
+        heroTitle.textContent = "全部官方直播源运行正常";
+      } else if (sum.down === 0) {
+        heroDot.className = "pulse warn";
+        heroTitle.textContent = `${sum.degraded} 套频道受版权或延迟影响，其余正常`;
+      } else {
+        heroDot.className = "pulse down";
+        heroTitle.textContent = `${sum.down} 套频道暂不可用，${sum.ok} 套正常播放`;
+      }
+
+      heroMeta.innerHTML = [
+        `<span>探测节点：${escapeHtml(latest.probeRegion)}</span>`,
+        `<span>模式：${latest.probeMode === "browser" ? "真实浏览器流媒体探测" : "官方接口全量巡检"}</span>`,
+        `<span>更新时间：${fmtTime(latest.checkedAt)}（${fmtAgo(latest.checkedAt)}${staleMin > 60 ? " · 数据偏旧" : ""}）</span>`,
+        latest.durationMs ? `<span>耗时：${(latest.durationMs / 1000).toFixed(1)}s</span>` : "",
+      ].filter(Boolean).join("");
+
+      heroStats.innerHTML = `
+        <div class="stat-pill"><div class="stat-num c-ok">${sum.ok}</div><div class="stat-label">正常</div></div>
+        <div class="stat-pill"><div class="stat-num c-warn">${sum.degraded}</div><div class="stat-label">波动 / 版权</div></div>
+        <div class="stat-pill"><div class="stat-num c-down">${sum.down}</div><div class="stat-label">故障</div></div>
+      `;
+
+      // Platform summary
+      const platMap = new Map();
+      for (const ch of latest.channels) {
+        const cur = platMap.get(ch.platform) || { name: ch.platform, ok: 0, total: 0 };
+        cur.total += 1;
+        if (ch.status === "ok") cur.ok += 1;
+        platMap.set(ch.platform, cur);
+      }
+      platEl.innerHTML = Array.from(platMap.values()).map((p) => {
+        const pct = p.total ? Math.round((p.ok / p.total) * 100) : 0;
+        const barColor = pct === 100 ? "var(--ok)" : (pct >= 70 ? "var(--warn)" : "var(--down)");
+        return `<div class="plat-card">
+          <div class="plat-top">
+            <span class="plat-name">${escapeHtml(p.name)}</span>
+            <span class="plat-ratio">${p.ok}/${p.total}</span>
+          </div>
+          <div class="plat-bar"><span style="width:${pct}%;background:${barColor}"></span></div>
+        </div>`;
+      }).join("");
+
+      const history = Array.isArray(d.history) ? d.history.slice(-24) : [];
+      const feedback = d.feedback || {};
+      const q = state.query.trim().toLowerCase();
+
+      const filtered = latest.channels.filter((ch) => {
+        if (state.cat !== "全部" && ch.category !== state.cat) return false;
+        if (state.onlyIssues && ch.status === "ok" && !(feedback[String(ch.num)]?.total > 0)) return false;
+        if (q && !ch.name.toLowerCase().includes(q) && !ch.platform.toLowerCase().includes(q) && !String(ch.num).includes(q)) return false;
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="empty">当前筛选条件下没有匹配的频道。</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map((ch) => {
+        const fbCount = feedback[String(ch.num)]?.total || 0;
+        const stText = ch.status === "ok" ? "正常" : (ch.status === "degraded" ? "受限/波动" : "不可用");
+        const barHtml = Array.from({ length: 24 }, (_, idx) => {
+          const offset = history.length - 24 + idx;
+          if (offset < 0) return `<span class="bar-seg" title="暂无记录"></span>`;
+          const pt = history[offset];
+          const code = pt?.s?.[String(ch.num)] || "";
+          const tip = `${fmtTime(pt.ts)} · ${code === "o" ? "正常" : code === "d" ? "波动" : code === "x" ? "异常" : "未知"}`;
+          return `<span class="bar-seg ${code}" title="${escapeHtml(tip)}"></span>`;
+        }).join("");
+
+        return `<div class="row">
+          <div class="ch-num">${String(ch.num).padStart(2, "0")}</div>
+          <div class="ch-main">
+            <div class="ch-name">${escapeHtml(ch.name)}</div>
+            <div class="ch-sub">${escapeHtml(ch.category)} · ${escapeHtml(ch.platform)} · ${escapeHtml(ch.engine)}</div>
+          </div>
+          <div class="ch-detail" title="${escapeHtml(ch.detail)}">${escapeHtml(ch.detail || (ch.latencyMs ? ch.latencyMs + " ms" : "-"))}</div>
+          <div class="bars">${barHtml}</div>
+          <div class="badge ${ch.status}">${stText}${ch.latencyMs ? " · " + ch.latencyMs + "ms" : ""}</div>
+          <button class="fb-btn ${fbCount > 0 ? "has-fb" : ""}" data-ch="${ch.num}" data-name="${escapeHtml(ch.name)}">${fbCount > 0 ? `报错(${fbCount})` : "报错"}</button>
+        </div>`;
+      }).join("");
+    }
+
+    function renderTabs() {
+      const el = document.getElementById("catTabs");
+      const chs = state.data?.latest?.channels || [];
+      el.innerHTML = CATS.map((c) => {
+        const count = c === "全部" ? chs.length : chs.filter((x) => x.category === c).length;
+        return `<button class="tab ${state.cat === c ? "active" : ""}" data-cat="${c}">${c}${chs.length ? " " + count : ""}</button>`;
+      }).join("");
+      document.getElementById("onlyIssuesBtn").classList.toggle("active", state.onlyIssues);
+    }
+
+    document.getElementById("catTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-cat]");
+      if (!btn) return;
+      state.cat = btn.dataset.cat;
+      render();
+    });
+    document.getElementById("onlyIssuesBtn").addEventListener("click", () => {
+      state.onlyIssues = !state.onlyIssues;
+      render();
+    });
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      state.query = e.target.value;
+      render();
+    });
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      loadStatus();
+      showToast("已刷新最新状态");
+    });
+    document.getElementById("channelList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("button.fb-btn");
+      if (!btn) return;
+      const chNum = Number(btn.dataset.ch);
+      const name = btn.dataset.name;
+      btn.disabled = true;
+      try {
+        const r = await fetch("/api/feedback", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ channelNum: chNum, reason: "black" }),
+        });
+        const j = await r.json();
+        if (r.ok && j.ok) {
+          showToast(`已记录「${name}」播放异常反馈`);
+          loadStatus();
+        } else {
+          showToast(j.message || "反馈提交失败");
+        }
+      } catch {
+        showToast("当前为离线预览模式，部署至 Cloudflare 后支持反馈");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    loadStatus();
+    setInterval(loadStatus, 60000);
+  </script>
+</body>
+</html>

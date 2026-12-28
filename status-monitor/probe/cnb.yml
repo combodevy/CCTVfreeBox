@@ -1,0 +1,18 @@
+# 腾讯 CNB (https://cnb.cool) 国内免费 CI 定时探测流水线模板
+# 将本文件复制到仓库根目录命名为 .cnb.yml（或在 CNB 镜像仓库中启用）
+# 在 CNB 密钥仓库中配置：
+#   INGEST_URL   : https://<你的 Cloudflare Worker 域名或自定义域名>
+#   INGEST_TOKEN : 与 wrangler secret put INGEST_TOKEN 一致的随机密钥
+
+main:
+  "crontab: */15 * * * *":
+    - docker:
+        image: mcr.microsoft.com/playwright:v1.50.0-noble
+      imports:
+        - https://cnb.cool/<你的组织>/<密钥仓库>/-/blob/main/env.yml
+      stages:
+        - name: Run China-IP Real Browser Probe (95 Channels)
+          script: |
+            CHROME_PATH=$(which chromium || which chromium-browser || find /ms-playwright -name chrome -type f | head -n 1)
+            export CHROME_PATH
+            node status-monitor/probe/probe.mjs --mode=browser

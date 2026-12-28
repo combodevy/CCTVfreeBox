@@ -1,0 +1,10 @@
+{
+  "name": "cctvfreebox-cn-probe",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "probe": "node probe.mjs --mode=fast",
+    "probe:browser": "node probe.mjs --mode=browser"
+  }
+}
