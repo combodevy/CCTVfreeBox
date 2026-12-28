@@ -37,11 +37,12 @@ async function constantTimeBearerMatch(authHeader, expectedSecret) {
     return false;
   }
   const provided = authHeader.slice(7).trim();
-  if (!provided) return false;
+  const expected = String(expectedSecret).trim();
+  if (!provided || !expected) return false;
   const salt = "cctvfreebox-ingest-v1";
   const [a, b] = await Promise.all([
     hmacSha256(salt, provided),
-    hmacSha256(salt, expectedSecret),
+    hmacSha256(salt, expected),
   ]);
   if (typeof crypto.subtle.timingSafeEqual === "function") {
     return crypto.subtle.timingSafeEqual(a, b);

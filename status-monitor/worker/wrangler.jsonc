@@ -1,23 +1,12 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cctvfreebox-status",
-  "main": "src/index.js",
   "compatibility_date": "2026-12-28",
-  "assets": {
-    "directory": "./public",
-    "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
-  },
-  "observability": {
-    "enabled": true,
-    "traces": {
-      "enabled": true
-    }
-  },
+  "pages_build_output_dir": "./public",
   "kv_namespaces": [
     {
       "binding": "STATUS_KV",
-      "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+      "id": "74d29d2536994c96b693d91e45a000a4"
     }
   ]
 }

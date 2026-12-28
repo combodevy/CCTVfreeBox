@@ -1,6 +1,8 @@
 # 央视直播电视盒子 | CCTV Live TV Box
 
-[中文](#中文) | [English](#english)
+[![直播状态](https://cctvfreebox-status.pages.dev/api/badge.svg)](https://cctvfreebox-status.pages.dev)
+
+[实时频道状态面板](https://cctvfreebox-status.pages.dev) | [中文](#中文) | [English](#english)
 
 ---
 
