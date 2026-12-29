@@ -2611,6 +2611,13 @@ public final class MainActivity extends Activity {
                         }
                     };
                     handler.postDelayed(drawerOkLongPressRunnable, 480L);
+                } else if ((repeat == 1 || event.isLongPress()) && drawerOkDownSeen && !drawerOkLongPressed) {
+                    cancelDrawerOkLongPress();
+                    if (selectedListIndex >= 0 && selectedListIndex < visibleDrawerIndices.size()) {
+                        drawerOkLongPressed = true;
+                        toggleFavoriteForIndex(visibleDrawerIndices.get(selectedListIndex));
+                        resetDrawerAutoHide();
+                    }
                 }
                 return true;
             }
@@ -2627,7 +2634,7 @@ public final class MainActivity extends Activity {
                 }
                 return true;
             }
-            // 全屏观看态：短按 OK 打开频道列表，长按 OK (480ms) 呼出底部快捷控制栏（兼容无菜单键极简遥控器）
+            // 全屏观看态：短按 OK 打开频道列表，长按 OK (480ms 或系统 FLAG_LONG_PRESS/repeat) 呼出底部快捷控制栏
             if (repeat == 0) {
                 fullscreenOkDownSeen = true;
                 fullscreenOkLongPressed = false;
@@ -2640,6 +2647,10 @@ public final class MainActivity extends Activity {
                     }
                 };
                 handler.postDelayed(fullscreenOkLongPressRunnable, 480L);
+            } else if ((repeat == 1 || event.isLongPress()) && fullscreenOkDownSeen && !fullscreenOkLongPressed) {
+                cancelFullscreenOkLongPress();
+                fullscreenOkLongPressed = true;
+                showQuickControlBar(true);
             }
             return true;
         }
