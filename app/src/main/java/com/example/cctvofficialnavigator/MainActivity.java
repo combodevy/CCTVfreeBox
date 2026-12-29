@@ -678,6 +678,9 @@ public final class MainActivity extends Activity {
                 .putInt(KEY_ASPECT_MODE, aspectMode)
                 .apply();
         applyAspectModeToActivePlayer();
+        if (channelHintBox.getVisibility() == View.VISIBLE) {
+            channelHintSub.setText(lastKnownQualityLabel + "  " + getAspectModeName());
+        }
         showStatusToast("画面比例：" + getAspectModeName());
     }
 
@@ -696,10 +699,13 @@ public final class MainActivity extends Activity {
         String js =
                 "(function(){" +
                 "  window.__cctvFitMode='" + fit + "';" +
-                "  var sid='cctv-aspect-style';" +
-                "  var st=document.getElementById(sid);" +
-                "  if(!st){st=document.createElement('style');st.id=sid;(document.head||document.documentElement).appendChild(st);}" +
-                "  st.textContent='video,#h5player_player,video[id^=myvideo],#dhc-canvas canvas{object-fit:" + fit + "!important;}';" +
+                "  var parent=document.head||document.documentElement;" +
+                "  if(parent){" +
+                "    var sid='cctv-aspect-style';" +
+                "    var st=document.getElementById(sid);" +
+                "    if(!st){st=document.createElement('style');st.id=sid;parent.appendChild(st);}" +
+                "    st.textContent='video,#h5player_player,video[id^=myvideo],#dhc-canvas canvas{object-fit:" + fit + "!important;}';" +
+                "  }" +
                 "  var nodes=document.querySelectorAll('video,#dhc-canvas canvas');" +
                 "  for(var i=0;i<nodes.length;i++){" +
                 "    try{nodes[i].style.setProperty('object-fit','" + fit + "','important');nodes[i].__cctvAppliedFit='" + fit + "';}catch(e){}" +
@@ -1095,8 +1101,9 @@ public final class MainActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return handleOverrideUrlLoading(request == null || request.getUrl() == null
-                        ? null : request.getUrl().toString());
+                if (request == null || request.getUrl() == null) return false;
+                if (!request.isForMainFrame()) return false;
+                return handleOverrideUrlLoading(request.getUrl().toString());
             }
 
             @SuppressWarnings("deprecation")
@@ -1524,10 +1531,11 @@ public final class MainActivity extends Activity {
                 "    '#ysp-download-app,#ysp-app-download,#ysp-live-title,#ysp-top-bar,#ysp-nav,#ysp-logo,#ysp-search,#ysp-user{display:none!important}';" +
                 "  function applyCss(){" +
                 "    if(document.getElementById('cctv-tv-style'))return;" +
+                "    var p=document.head||document.documentElement;if(!p)return;" +
                 "    var s=document.createElement('style');" +
                 "    s.id='cctv-tv-style';" +
                 "    s.textContent=css;" +
-                "    (document.head||document.documentElement).appendChild(s);" +
+                "    p.appendChild(s);" +
                 "  }" +
                 "  function FastLoading(){" +
                 "    applyCss();" +
