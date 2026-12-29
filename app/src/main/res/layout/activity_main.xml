@@ -120,6 +120,23 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/btn_loading_switch_src"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="12dp"
+                    android:background="@drawable/bg_action_btn"
+                    android:clickable="true"
+                    android:focusable="false"
+                    android:paddingLeft="18dp"
+                    android:paddingTop="9dp"
+                    android:paddingRight="18dp"
+                    android:paddingBottom="9dp"
+                    android:text="切换备用源"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+
+                <TextView
                     android:id="@+id/btn_loading_last"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -275,6 +292,23 @@
                 android:text="刷新"
                 android:textColor="#FFFFFFFF"
                 android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_source"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="false"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="线路 央视频"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/btn_ctrl_channels"

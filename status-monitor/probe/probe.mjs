@@ -57,8 +57,8 @@ export function loadChannelsFromCatalog(catalogPath = DEFAULT_CATALOG_PATH) {
   const src = fs.readFileSync(catalogPath, "utf8");
   const catMap = { "Channel.CAT_CCTV": "央视", "Channel.CAT_WEISHI": "卫视", "Channel.CAT_LOCAL": "地方" };
   const raw = [];
-  // Matches both 3-arg and 4-arg Channel constructors: new Channel(name, url, cat[, group])
-  const re = /new\s+Channel\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(Channel\.CAT_[A-Z]+|"[^"]+")(?:\s*,\s*"[^"]*")?\s*\)/g;
+  // Matches 3-arg, 4-arg, or 5-arg Channel constructors: new Channel(name, url, cat[, group[, backupUrl]])
+  const re = /new\s+Channel\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(Channel\.CAT_[A-Z]+|"[^"]+")[^)]*\)/g;
   let m;
   while ((m = re.exec(src)) !== null) {
     const category = catMap[m[3]] || m[3].replace(/^"|"$/g, "");

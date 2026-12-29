@@ -6,31 +6,35 @@ import java.util.List;
 /**
  * Only official China mainland broadcast web pages verified playable via direct CN network
  * (no proxy/VPN) are listed here; this app never hardcodes raw stream URLs.
+ *
+ * Major CCTV channels pair dual official portals (Yangshipin 1080P <-> CCTV.com) for automatic
+ * failover when one portal applies program-specific copyright restrictions.
  */
 final class ChannelCatalog {
     static final List<Channel> CHANNELS = Arrays.asList(
             // ==================== 央视 / CGTN / 教育 (33 套) ====================
-            new Channel("CCTV-1 综合",              "https://tv.cctv.com/live/cctv1/", Channel.CAT_CCTV),
-            new Channel("CCTV-2 财经",              "https://tv.cctv.com/live/cctv2/", Channel.CAT_CCTV),
+            // CCTV-1 / CCTV-5 / CCTV-5+ 优先使用央视频 1080P 主源（覆盖剧集与体育赛事版权），保留央视网作为备用源
+            new Channel("CCTV-1 综合",              "https://www.yangshipin.cn/tv/home?pid=600001859", Channel.CAT_CCTV, "", "https://tv.cctv.com/live/cctv1/"),
+            new Channel("CCTV-2 财经",              "https://tv.cctv.com/live/cctv2/",                 Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600001800"),
             new Channel("CCTV-3 综艺",              "https://www.yangshipin.cn/tv/home?pid=600001801", Channel.CAT_CCTV),
-            new Channel("CCTV-4 中文国际（亚）",     "https://tv.cctv.com/live/cctv4/", Channel.CAT_CCTV),
+            new Channel("CCTV-4 中文国际（亚）",     "https://tv.cctv.com/live/cctv4/",                 Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600001814"),
             new Channel("CCTV-4 中文国际（欧）",     "https://tv.cctv.com/live/cctveurope/index.shtml", Channel.CAT_CCTV),
-            new Channel("CCTV-4 中文国际（美）",     "https://tv.cctv.com/live/cctvamerica/", Channel.CAT_CCTV),
-            new Channel("CCTV-5 体育",              "https://tv.cctv.com/live/cctv5/", Channel.CAT_CCTV),
-            new Channel("CCTV-5+ 体育赛事",          "https://tv.cctv.com/live/cctv5plus/", Channel.CAT_CCTV),
+            new Channel("CCTV-4 中文国际（美）",     "https://tv.cctv.com/live/cctvamerica/",           Channel.CAT_CCTV),
+            new Channel("CCTV-5 体育",              "https://www.yangshipin.cn/tv/home?pid=600001818", Channel.CAT_CCTV, "", "https://tv.cctv.com/live/cctv5/"),
+            new Channel("CCTV-5+ 体育赛事",          "https://www.yangshipin.cn/tv/home?pid=600001817", Channel.CAT_CCTV, "", "https://tv.cctv.com/live/cctv5plus/"),
             new Channel("CCTV-6 电影",              "https://www.yangshipin.cn/tv/home?pid=600001802", Channel.CAT_CCTV),
-            new Channel("CCTV-7 国防军事",           "https://tv.cctv.com/live/cctv7/", Channel.CAT_CCTV),
+            new Channel("CCTV-7 国防军事",           "https://tv.cctv.com/live/cctv7/",                 Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600004092"),
             new Channel("CCTV-8 电视剧",            "https://www.yangshipin.cn/tv/home?pid=600001803", Channel.CAT_CCTV),
-            new Channel("CCTV-9 纪录",              "https://tv.cctv.com/live/cctvjilu/", Channel.CAT_CCTV),
-            new Channel("CCTV-10 科教",             "https://tv.cctv.com/live/cctv10/", Channel.CAT_CCTV),
-            new Channel("CCTV-11 戏曲",             "https://tv.cctv.com/live/cctv11/", Channel.CAT_CCTV),
-            new Channel("CCTV-12 社会与法",          "https://tv.cctv.com/live/cctv12/", Channel.CAT_CCTV),
-            new Channel("CCTV-13 新闻",             "https://tv.cctv.com/live/cctv13/", Channel.CAT_CCTV),
-            new Channel("CCTV-14 少儿",             "https://tv.cctv.com/live/cctvchild/", Channel.CAT_CCTV),
-            new Channel("CCTV-15 音乐",             "https://tv.cctv.com/live/cctv15/", Channel.CAT_CCTV),
-            new Channel("CCTV-16 奥林匹克",          "https://tv.cctv.com/live/cctv16/", Channel.CAT_CCTV),
+            new Channel("CCTV-9 纪录",              "https://tv.cctv.com/live/cctvjilu/",              Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600004078"),
+            new Channel("CCTV-10 科教",             "https://tv.cctv.com/live/cctv10/",                Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600001805"),
+            new Channel("CCTV-11 戏曲",             "https://tv.cctv.com/live/cctv11/",                Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600001806"),
+            new Channel("CCTV-12 社会与法",          "https://tv.cctv.com/live/cctv12/",                Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600001807"),
+            new Channel("CCTV-13 新闻",             "https://tv.cctv.com/live/cctv13/",                Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600001811"),
+            new Channel("CCTV-14 少儿",             "https://tv.cctv.com/live/cctvchild/",             Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600001809"),
+            new Channel("CCTV-15 音乐",             "https://tv.cctv.com/live/cctv15/",                Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600001815"),
+            new Channel("CCTV-16 奥林匹克",          "https://tv.cctv.com/live/cctv16/",                Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600098637"),
             new Channel("CCTV-16(4K) 奥林匹克",      "https://www.yangshipin.cn/tv/home?pid=600099502", Channel.CAT_CCTV),
-            new Channel("CCTV-17 农业农村",          "https://tv.cctv.com/live/cctv17/", Channel.CAT_CCTV),
+            new Channel("CCTV-17 农业农村",          "https://tv.cctv.com/live/cctv17/",                Channel.CAT_CCTV, "", "https://www.yangshipin.cn/tv/home?pid=600001810"),
             new Channel("CCTV-4K 超高清",            "https://www.yangshipin.cn/tv/home?pid=600002264", Channel.CAT_CCTV),
             new Channel("CCTV-8K 超高清",            "https://www.yangshipin.cn/tv/home?pid=600156816", Channel.CAT_CCTV),
             new Channel("CCTV 风云剧场（限免）",      "https://www.yangshipin.cn/tv/home?pid=600099658", Channel.CAT_CCTV),

@@ -77,9 +77,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Remote-first & touch-friendly Android TV live broadcast player for official China broadcast pages.
  *
- * v2.2.0 architecture:
+ * v2.2.1 architecture:
  * - Dual-engine playback: WebView fullscreen (CCTV / Yangshipin WASM / Shanghai / Guangxi WebGL)
  *   + native ExoPlayer TextureView (Yangshipin clean HLS / Guangdong / Zhejiang / Fujian / Hebei / Shanxi).
+ * - Dual-source official failover for major CCTV channels (Yangshipin 1080P <-> CCTV.com) with
+ *   instant copyright-block detection and manual line switching.
  * - Full-lifecycle ExoPlayer self-healing (token expiry / STATE_ENDED / buffering watchdog).
  * - Debounced rapid channel zapping, favorites drawer with regional grouping, 3-mode aspect ratio,
  *   touch quick-control bar, and interactive recovery actions on timeout/error.
@@ -304,6 +306,7 @@ public final class MainActivity extends Activity {
     private TextView btnCtrlNext;
     private TextView btnCtrlLast;
     private TextView btnCtrlReload;
+    private TextView btnCtrlSource;
     private TextView btnCtrlFav;
     private TextView btnCtrlAspect;
     private TextView btnCtrlKeyDir;
@@ -311,6 +314,10 @@ public final class MainActivity extends Activity {
     private boolean controlBarVisible = false;
     private boolean controlBarKeyboardNav = false;
     private int selectedControlIndex = 0;
+
+    // 双官方源线路状态（15 套央视频道支持 央视频 1080P <-> 央视网 自动/手动切换）
+    private boolean usingBackupSource = false;
+    private boolean backupAutoTried = false;
 
     // 左侧频道列表抽屉
     private LinearLayout channelDrawer;
@@ -471,6 +478,7 @@ public final class MainActivity extends Activity {
         loadingActionBar = findViewById(R.id.loading_action_bar);
         loadingActionButtons = new TextView[] {
                 findViewById(R.id.btn_loading_retry),
+                findViewById(R.id.btn_loading_switch_src),
                 findViewById(R.id.btn_loading_last),
                 findViewById(R.id.btn_loading_next)
         };
@@ -484,6 +492,7 @@ public final class MainActivity extends Activity {
         quickControlContainer = findViewById(R.id.quick_control_container);
         quickControlBar = findViewById(R.id.quick_control_bar);
         btnCtrlReload = findViewById(R.id.btn_ctrl_reload);
+        btnCtrlSource = findViewById(R.id.btn_ctrl_source);
         btnCtrlChannels = findViewById(R.id.btn_ctrl_channels);
         btnCtrlLast = findViewById(R.id.btn_ctrl_last);
         btnCtrlFav = findViewById(R.id.btn_ctrl_fav);
@@ -492,7 +501,7 @@ public final class MainActivity extends Activity {
         btnCtrlPrev = findViewById(R.id.btn_ctrl_prev);
         btnCtrlNext = findViewById(R.id.btn_ctrl_next);
         controlButtons = new TextView[] {
-                btnCtrlReload, btnCtrlChannels, btnCtrlLast, btnCtrlFav,
+                btnCtrlReload, btnCtrlSource, btnCtrlChannels, btnCtrlLast, btnCtrlFav,
                 btnCtrlAspect, btnCtrlKeyDir, btnCtrlPrev, btnCtrlNext
         };
 
@@ -547,10 +556,15 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static boolean matchesChannelUrl(Channel ch, String url) {
+        if (ch == null || url == null || url.isEmpty()) return false;
+        return url.equals(ch.officialUrl) || (ch.hasBackup() && url.equals(ch.backupUrl));
+    }
+
     private int findChannelIndexByUrl(String url) {
         if (url == null || url.isEmpty()) return -1;
         for (int i = 0; i < ChannelCatalog.CHANNELS.size(); i++) {
-            if (url.equals(ChannelCatalog.CHANNELS.get(i).officialUrl)) return i;
+            if (matchesChannelUrl(ChannelCatalog.CHANNELS.get(i), url)) return i;
         }
         return -1;
     }
@@ -597,12 +611,17 @@ public final class MainActivity extends Activity {
 
     private void setupActionButtons() {
         loadingActionButtons[0].setOnClickListener(v -> reloadCurrentChannel());
-        loadingActionButtons[1].setOnClickListener(v -> switchToPreviousChannel());
-        loadingActionButtons[2].setOnClickListener(v -> switchRelativeChannelImmediate(1));
+        loadingActionButtons[1].setOnClickListener(v -> switchChannelSource(false, null, null));
+        loadingActionButtons[2].setOnClickListener(v -> switchToPreviousChannel());
+        loadingActionButtons[3].setOnClickListener(v -> switchRelativeChannelImmediate(1));
 
         btnCtrlReload.setOnClickListener(v -> {
             hideQuickControlBar();
             reloadCurrentChannel();
+        });
+        btnCtrlSource.setOnClickListener(v -> {
+            hideQuickControlBar();
+            switchChannelSource(false, null, null);
         });
         btnCtrlChannels.setOnClickListener(v -> {
             hideQuickControlBar();
@@ -713,9 +732,22 @@ public final class MainActivity extends Activity {
                 .apply();
         applyAspectModeToActivePlayer();
         if (channelHintBox.getVisibility() == View.VISIBLE) {
-            channelHintSub.setText(lastKnownQualityLabel + "  " + getAspectModeName());
+            channelHintSub.setText(buildChannelSubtitle(lastKnownQualityLabel, true));
         }
         showStatusToast("画面比例：" + getAspectModeName());
+    }
+
+    private String buildChannelSubtitle(String qualityLabel, boolean includeAspect) {
+        String base = (qualityLabel != null && !qualityLabel.isEmpty()) ? qualityLabel : "高清直播";
+        Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+        StringBuilder sb = new StringBuilder(base);
+        if (ch.hasBackup()) {
+            sb.append("  ").append(Channel.describeSource(ch.getActiveUrl(usingBackupSource)));
+        }
+        if (includeAspect) {
+            sb.append("  ").append(getAspectModeName());
+        }
+        return sb.toString();
     }
 
     private void applyAspectModeToActivePlayer() {
@@ -755,15 +787,18 @@ public final class MainActivity extends Activity {
 
     private boolean isFavoriteChannel(int origIdx) {
         if (origIdx < 0 || origIdx >= ChannelCatalog.CHANNELS.size()) return false;
-        return favoriteUrls.contains(ChannelCatalog.CHANNELS.get(origIdx).officialUrl);
+        Channel ch = ChannelCatalog.CHANNELS.get(origIdx);
+        return favoriteUrls.contains(ch.officialUrl)
+                || (ch.hasBackup() && favoriteUrls.contains(ch.backupUrl));
     }
 
     private void toggleFavoriteForIndex(int origIdx) {
         if (origIdx < 0 || origIdx >= ChannelCatalog.CHANNELS.size()) return;
         Channel ch = ChannelCatalog.CHANNELS.get(origIdx);
         boolean added;
-        if (favoriteUrls.contains(ch.officialUrl)) {
+        if (isFavoriteChannel(origIdx)) {
             favoriteUrls.remove(ch.officialUrl);
+            if (ch.hasBackup()) favoriteUrls.remove(ch.backupUrl);
             added = false;
         } else {
             favoriteUrls.add(ch.officialUrl);
@@ -786,6 +821,15 @@ public final class MainActivity extends Activity {
     // ==================== 底部极简快捷控制栏 ====================
 
     private void refreshQuickControlLabels() {
+        Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+        if (btnCtrlSource != null) {
+            if (ch.hasBackup()) {
+                btnCtrlSource.setText("线路 " + Channel.describeSource(ch.getActiveUrl(usingBackupSource)));
+                btnCtrlSource.setVisibility(View.VISIBLE);
+            } else {
+                btnCtrlSource.setVisibility(View.GONE);
+            }
+        }
         boolean fav = isFavoriteChannel(channelIndex);
         btnCtrlFav.setText(fav ? "★ 已收藏" : "☆ 收藏");
         btnCtrlAspect.setText("比例 " + getAspectModeName());
@@ -793,10 +837,23 @@ public final class MainActivity extends Activity {
         btnCtrlLast.setAlpha((previousChannelIndex >= 0 && previousChannelIndex != channelIndex) ? 1f : 0.55f);
     }
 
+    private void moveControlBarSelection(int delta) {
+        if (!controlBarVisible || controlButtons == null) return;
+        controlBarKeyboardNav = true;
+        int n = controlButtons.length;
+        for (int step = 0; step < n; step++) {
+            selectedControlIndex = ((selectedControlIndex + delta) % n + n) % n;
+            if (controlButtons[selectedControlIndex].getVisibility() == View.VISIBLE) break;
+        }
+        updateControlBarHighlight();
+        resetControlBarAutoHide();
+    }
+
     private void updateControlBarHighlight() {
         if (controlButtons == null) return;
         for (int i = 0; i < controlButtons.length; i++) {
             TextView btn = controlButtons[i];
+            if (btn.getVisibility() != View.VISIBLE) continue;
             if (i == selectedControlIndex && controlBarKeyboardNav) {
                 btn.setBackgroundResource(R.drawable.bg_channel_item_selected);
                 btn.setTextColor(Color.parseColor("#FF0B0F19"));
@@ -834,7 +891,7 @@ public final class MainActivity extends Activity {
         if (!loadingOverlayVisible) {
             Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
             showChannelHint(ch.name, getDisplayNumberForIndex(channelIndex),
-                    lastKnownQualityLabel + "  " + getAspectModeName());
+                    buildChannelSubtitle(lastKnownQualityLabel, true));
         }
     }
 
@@ -868,7 +925,15 @@ public final class MainActivity extends Activity {
         if (!loadingOverlayVisible || isDestroyed) return;
         loadingActionBarVisible = true;
         selectedLoadingActionIndex = 0;
-        loadingActionButtons[1].setVisibility(
+        Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+        if (ch.hasBackup()) {
+            String otherSrc = Channel.describeSource(ch.getActiveUrl(!usingBackupSource));
+            loadingActionButtons[1].setText("切换" + otherSrc);
+            loadingActionButtons[1].setVisibility(View.VISIBLE);
+        } else {
+            loadingActionButtons[1].setVisibility(View.GONE);
+        }
+        loadingActionButtons[2].setVisibility(
                 (previousChannelIndex >= 0 && previousChannelIndex != channelIndex) ? View.VISIBLE : View.GONE);
         loadingActionBar.animate().cancel();
         loadingActionBar.setAlpha(0f);
@@ -934,6 +999,41 @@ public final class MainActivity extends Activity {
                     triggerChannelAutoRetry(gen, "正在优化视频解码...");
                 } else {
                     dismissLoadingOverlay(gen, "高清直播");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onOfficialRestricted(final int gen, final String reason) {
+            handler.post(() -> {
+                if (isDestroyed || pausedByLifecycle || gen != loadGeneration || exoPlayerActive) return;
+                Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+                String curSrc = Channel.describeSource(ch.getActiveUrl(usingBackupSource));
+                Log.w(TAG, "[OFFICIAL_RESTRICTED] " + ch.name + " (" + curSrc + ") reason=" + reason
+                        + " hasBackup=" + ch.hasBackup() + " backupAutoTried=" + backupAutoTried);
+                if (ch.hasBackup() && !backupAutoTried) {
+                    backupAutoTried = true;
+                    String newSrc = Channel.describeSource(ch.getActiveUrl(!usingBackupSource));
+                    switchChannelSource(true,
+                            curSrc + "该时段受限，正在切换" + newSrc + "源...",
+                            curSrc + "当前时段版权受限，已自动切换" + newSrc);
+                    return;
+                }
+                cancelPendingChecks();
+                if (loadingFallbackRunnable != null) {
+                    handler.removeCallbacks(loadingFallbackRunnable);
+                    loadingFallbackRunnable = null;
+                }
+                if (netErrorRetryRunnable != null) {
+                    handler.removeCallbacks(netErrorRetryRunnable);
+                    netErrorRetryRunnable = null;
+                }
+                if (loadingOverlayVisible) {
+                    loadingSpinner.setVisibility(View.GONE);
+                    loadingStatusText.setText("当前时段受官方版权限制，暂不可播");
+                    showLoadingActionBar();
+                } else {
+                    showStatusToast("当前时段受官方版权限制，暂不可播");
                 }
             });
         }
@@ -1027,6 +1127,17 @@ public final class MainActivity extends Activity {
             loadingFallbackRunnable = () -> {
                 if (!isDestroyed && !pausedByLifecycle && gen == loadGeneration
                         && loadingOverlayVisible && mainFrameErrorGen != gen) {
+                    Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+                    if (ch.hasBackup() && !backupAutoTried) {
+                        backupAutoTried = true;
+                        String oldSrc = Channel.describeSource(ch.getActiveUrl(usingBackupSource));
+                        String newSrc = Channel.describeSource(ch.getActiveUrl(!usingBackupSource));
+                        Log.w(TAG, "[TIMEOUT_FAILOVER] " + ch.name + " " + oldSrc + " 响应超时 -> 自动切换 " + newSrc);
+                        switchChannelSource(true,
+                                oldSrc + "响应超时，正在切换" + newSrc + "源...",
+                                oldSrc + "响应超时，已自动切换" + newSrc);
+                        return;
+                    }
                     loadingSpinner.setVisibility(View.GONE);
                     loadingStatusText.setText("当前频道信号响应超时（部分时段可能受官方版权限制）");
                     showLoadingActionBar();
@@ -1063,9 +1174,10 @@ public final class MainActivity extends Activity {
             loadingProgressBar.setProgress(100);
             fadeOutView(loadingOverlay, 240L);
             Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
-            showChannelHint(ch.name, getDisplayNumberForIndex(channelIndex), lastKnownQualityLabel);
+            showChannelHint(ch.name, getDisplayNumberForIndex(channelIndex),
+                    buildChannelSubtitle(lastKnownQualityLabel, false));
         } else if (qualitySubtitle != null && channelHintBox.getVisibility() == View.VISIBLE) {
-            channelHintSub.setText(qualitySubtitle);
+            channelHintSub.setText(buildChannelSubtitle(lastKnownQualityLabel, false));
         }
     }
 
@@ -1317,6 +1429,15 @@ public final class MainActivity extends Activity {
                         }
                     };
                     handler.postDelayed(netErrorRetryRunnable, 2200L);
+                } else if (!pausedByLifecycle && ChannelCatalog.CHANNELS.get(channelIndex).hasBackup() && !backupAutoTried) {
+                    Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+                    backupAutoTried = true;
+                    String oldSrc = Channel.describeSource(ch.getActiveUrl(usingBackupSource));
+                    String newSrc = Channel.describeSource(ch.getActiveUrl(!usingBackupSource));
+                    Log.w(TAG, "[NET_ERR_FAILOVER] " + ch.name + " " + oldSrc + " 网络错误(" + errCode + ") -> 自动切换 " + newSrc);
+                    switchChannelSource(true,
+                            oldSrc + "连接异常，正在切换" + newSrc + "源...",
+                            oldSrc + "连接异常，已自动切换" + newSrc);
                 } else if (loadingOverlayVisible) {
                     loadingSpinner.setVisibility(View.GONE);
                     loadingStatusText.setText("网络连接失败 (" + errCode + ")，请选择重试或切换频道");
@@ -1652,6 +1773,42 @@ public final class MainActivity extends Activity {
                 "    }" +
                 "  }" +
                 "  var lastZScanTs=0;" +
+                "  var lastRestrictScanTs=0;" +
+                "  var restrictPhrases=['由于播出安排变更','暂不支持播放该时段','因版权问题','因版权原因','由于版权原因','由于版权限制','受版权限制','版权限制','暂无版权','暂时无法观看','本时段暂不提供','节目暂不支持播放'];" +
+                "  function matchRestrictText(txt){" +
+                "    if(!txt||txt.length<4)return '';" +
+                "    for(var ri=0;ri<restrictPhrases.length;ri++){" +
+                "      var kw=restrictPhrases[ri];" +
+                "      if(txt.indexOf(kw)>=0)return kw;" +
+                "    }" +
+                "    if(txt.indexOf('暂不支持播放')>=0&&txt.indexOf('浏览器暂不支持播放')<0)return '暂不支持播放';" +
+                "    return '';" +
+                "  }" +
+                "  function detectOfficialRestriction(v,dhcCanvas){" +
+                "    if(window.__cctvReadyNotified===__gen||window.__cctvRestrictNotified===__gen)return;" +
+                "    if(document.readyState==='loading')return;" +
+                "    if(v&&!v.paused&&v.videoWidth>0&&v.readyState>=2)return;" +
+                "    if(dhcCanvas&&dhcCanvas.width>0&&dhcCanvas.height>0)return;" +
+                "    var nowR=Date.now();" +
+                "    if(nowR-lastRestrictScanTs<700)return;" +
+                "    lastRestrictScanTs=nowR;" +
+                "    var hit='';" +
+                "    try{" +
+                "      var bodyTxt=(document.body&&document.body.innerText)||'';" +
+                "      hit=matchRestrictText(bodyTxt);" +
+                "      if(!hit){" +
+                "        var errNodes=document.querySelectorAll('.video-status-tip,.vjs-error .vjs-error-display,.prism-ErrorMessage,.live-tip,[class*=copyright],[class*=error-tip]');" +
+                "        for(var ei=0;ei<errNodes.length;ei++){" +
+                "          var et=(errNodes[ei].textContent||'').trim();" +
+                "          if(et.length>0&&et.length<180){hit=matchRestrictText(et);if(hit)break;}" +
+                "        }" +
+                "      }" +
+                "    }catch(e){}" +
+                "    if(hit){" +
+                "      window.__cctvRestrictNotified=__gen;" +
+                "      try{if(window.CctvBridge&&window.CctvBridge.onOfficialRestricted){window.CctvBridge.onOfficialRestricted(__gen,hit);}}catch(e){}" +
+                "    }" +
+                "  }" +
                 "  function ForceFullscreen(){" +
                 "    var isYshPage=!!(window.__ysh&&window.__ysh.is());" +
                 "    var fitMode=window.__cctvFitMode||'contain';" +
@@ -1815,6 +1972,7 @@ public final class MainActivity extends Activity {
                 "    for(var di=0;di<yspDecor.length;di++){if(yspDecor[di].style.display!=='none')yspDecor[di].style.display='none';}" +
                 "    var ifs=document.querySelectorAll('iframe');" +
                 "    for(var fi=0;fi<ifs.length;fi++){if(ifs[fi].style.display!=='none')ifs[fi].style.display='none';}" +
+                "    detectOfficialRestriction(v,dhcCanvas);" +
                 "    var mediaEl=v||dhcCanvas;" +
                 "    if(mediaEl&&!isYshPage){" +
                 "      var node=mediaEl.parentNode;" +
@@ -1940,7 +2098,7 @@ public final class MainActivity extends Activity {
         if (showKeepHint && !loadingOverlayVisible) {
             Channel cur = ChannelCatalog.CHANNELS.get(channelIndex);
             showChannelHint(cur.name, getDisplayNumberForIndex(channelIndex),
-                    "保持当前频道  " + lastKnownQualityLabel);
+                    "保持当前频道  " + buildChannelSubtitle(lastKnownQualityLabel, false));
         }
     }
 
@@ -2010,7 +2168,32 @@ public final class MainActivity extends Activity {
 
     private void reloadCurrentChannel() {
         cancelZapPreview(false);
-        commitLoadChannel(channelIndex, true, "正在刷新官方直播信号...");
+        backupAutoTried = false;
+        commitLoadChannel(channelIndex, true, null, true);
+    }
+
+    private void switchChannelSource(boolean isAutoFailover, String customStatus, String toastMessage) {
+        Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+        if (!ch.hasBackup()) {
+            showStatusToast("当前频道暂无备用线路");
+            return;
+        }
+        cancelZapPreview(false);
+        boolean wasShowingError = loadingActionBarVisible;
+        usingBackupSource = !usingBackupSource;
+        if (isAutoFailover || wasShowingError) {
+            backupAutoTried = true;
+        } else {
+            backupAutoTried = false;
+        }
+        String targetSrc = Channel.describeSource(ch.getActiveUrl(usingBackupSource));
+        String status = customStatus != null ? customStatus : ("正在切换至" + targetSrc + "源...");
+        commitLoadChannel(channelIndex, false, status, true);
+        if (toastMessage != null && !toastMessage.isEmpty()) {
+            showStatusToast(toastMessage);
+        } else if (!isAutoFailover) {
+            showStatusToast("已切换线路：" + targetSrc);
+        }
     }
 
     private void switchToPreviousChannel() {
@@ -2065,6 +2248,11 @@ public final class MainActivity extends Activity {
     }
 
     private void commitLoadChannel(int requestedIndex, boolean isManualRefresh, String customStatus) {
+        commitLoadChannel(requestedIndex, isManualRefresh, customStatus, false);
+    }
+
+    private void commitLoadChannel(int requestedIndex, boolean isManualRefresh, String customStatus,
+                                   boolean keepSourceSelection) {
         cancelScheduledRunnables();
         cancelPendingChecks();
 
@@ -2083,11 +2271,18 @@ public final class MainActivity extends Activity {
         if (lastCommittedChannelIndex >= 0 && nextIndex != lastCommittedChannelIndex) {
             previousChannelIndex = lastCommittedChannelIndex;
         }
+        boolean isSameChannel = (nextIndex == lastCommittedChannelIndex);
         channelIndex = nextIndex;
         lastCommittedChannelIndex = nextIndex;
         lastKnownQualityLabel = "高清直播";
 
         Channel channel = ChannelCatalog.CHANNELS.get(channelIndex);
+        if (!keepSourceSelection || !isSameChannel || !channel.hasBackup()) {
+            usingBackupSource = false;
+            backupAutoTried = false;
+        }
+        String activeUrl = channel.getActiveUrl(usingBackupSource);
+
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .edit()
                 .putInt(KEY_LAST_CHANNEL_INDEX, channelIndex)
@@ -2104,26 +2299,28 @@ public final class MainActivity extends Activity {
         redirectRetryCount = 0;
         exitCustomFullscreen();
 
-        expectedOfficialUrl = channel.officialUrl;
-        final boolean useDesktop = needsDesktopUA(channel.officialUrl);
-        currentUseExoOnM3u8 = needsExoPlayerOnM3u8(channel.officialUrl);
+        expectedOfficialUrl = activeUrl;
+        final boolean useDesktop = needsDesktopUA(activeUrl);
+        currentUseExoOnM3u8 = needsExoPlayerOnM3u8(activeUrl);
         releaseExoPlayer();
 
+        String srcName = channel.hasBackup() ? Channel.describeSource(activeUrl) : "官方";
         String statusMsg = customStatus != null
                 ? customStatus
-                : (isManualRefresh ? "正在刷新官方直播信号..." : "正在连接官方直播信号...");
+                : (isManualRefresh ? ("正在刷新" + srcName + "直播信号...") : ("正在连接" + srcName + "直播信号..."));
         showLoadingOverlay(channel, getDisplayNumberForIndex(channelIndex), statusMsg);
         scheduleLoadingOverlayFallback(loadGeneration);
 
         cleanupWebViewBeforeSwitch();
 
         Log.i(TAG, "loadChannel[" + channelIndex + "] " + channel.name
-                + " | UA=" + (useDesktop ? "DESKTOP" : "MOBILE") + " | url=" + channel.officialUrl);
+                + (channel.hasBackup() ? (" [" + srcName + (usingBackupSource ? "/备" : "/主") + "]") : "")
+                + " | UA=" + (useDesktop ? "DESKTOP" : "MOBILE") + " | url=" + activeUrl);
         webView.getSettings().setUserAgentString(useDesktop ? DESKTOP_UA : null);
         if (useDesktop) {
-            loadDesktopPageWithHeaders(channel.officialUrl);
+            loadDesktopPageWithHeaders(activeUrl);
         } else {
-            webView.loadUrl(channel.officialUrl);
+            webView.loadUrl(activeUrl);
         }
         scheduleWhiteScreenCheck();
     }
@@ -2696,10 +2893,7 @@ public final class MainActivity extends Activity {
                     resetDrawerAutoHide();
                 }
             } else if (controlBarVisible) {
-                controlBarKeyboardNav = true;
-                selectedControlIndex = (selectedControlIndex - 1 + controlButtons.length) % controlButtons.length;
-                updateControlBarHighlight();
-                resetControlBarAutoHide();
+                moveControlBarSelection(-1);
             } else if (loadingActionBarVisible) {
                 moveLoadingActionSelection(-1);
             } else if (repeat == 0) {
@@ -2716,10 +2910,7 @@ public final class MainActivity extends Activity {
                     resetDrawerAutoHide();
                 }
             } else if (controlBarVisible) {
-                controlBarKeyboardNav = true;
-                selectedControlIndex = (selectedControlIndex + 1) % controlButtons.length;
-                updateControlBarHighlight();
-                resetControlBarAutoHide();
+                moveControlBarSelection(1);
             } else if (loadingActionBarVisible) {
                 moveLoadingActionSelection(1);
             } else if (repeat == 0) {
@@ -2785,7 +2976,7 @@ public final class MainActivity extends Activity {
             if (repeat == 0 && !loadingOverlayVisible) {
                 Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
                 showChannelHint(ch.name, getDisplayNumberForIndex(channelIndex),
-                        lastKnownQualityLabel + "  " + getAspectModeName());
+                        buildChannelSubtitle(lastKnownQualityLabel, true));
             }
             return true;
         }
@@ -2979,9 +3170,20 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        // 达到最大自动恢复次数，给出可点击/可聚焦恢复菜单
-        releaseExoPlayer();
+        // 达到最大自动恢复次数，若有备用源则先自动切源，否则给出恢复菜单
         Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+        if (ch.hasBackup() && !backupAutoTried) {
+            backupAutoTried = true;
+            String oldSrc = Channel.describeSource(ch.getActiveUrl(usingBackupSource));
+            String newSrc = Channel.describeSource(ch.getActiveUrl(!usingBackupSource));
+            Log.w(TAG, "[EXO_FAILOVER] " + ch.name + " " + oldSrc + " 断流(" + reason + ") -> 自动切换 " + newSrc);
+            switchChannelSource(true,
+                    oldSrc + "信号中断，正在切换" + newSrc + "源...",
+                    oldSrc + "信号中断，已自动切换" + newSrc);
+            return;
+        }
+
+        releaseExoPlayer();
         showLoadingOverlay(ch, getDisplayNumberForIndex(channelIndex),
                 reason + "，自动重连失败，请选择重试或切换频道");
         loadingSpinner.setVisibility(View.GONE);
@@ -3361,8 +3563,9 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < sortedChannelIndices.size(); i++) {
             final int origIdx = sortedChannelIndices.get(i);
             Channel ch = ChannelCatalog.CHANNELS.get(origIdx);
+            boolean isFav = isFavoriteChannel(origIdx);
             if (showFav) {
-                if (!favoriteUrls.contains(ch.officialUrl)) continue;
+                if (!isFav) continue;
             } else if (!showAll && !activeCat.equals(ch.category)) {
                 continue;
             }
@@ -3375,7 +3578,6 @@ public final class MainActivity extends Activity {
             final int listPos = visibleDrawerIndices.size();
             visibleDrawerIndices.add(origIdx);
             boolean isPlaying = (origIdx == channelIndex);
-            boolean isFav = favoriteUrls.contains(ch.officialUrl);
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -3494,7 +3696,7 @@ public final class MainActivity extends Activity {
         Channel curCh = ChannelCatalog.CHANNELS.get(channelIndex);
         String activeCat = DRAWER_CATEGORIES[selectedCategoryIndex];
         boolean curInActiveCat = CAT_ALL.equals(activeCat)
-                || (CAT_FAVORITES.equals(activeCat) && favoriteUrls.contains(curCh.officialUrl))
+                || (CAT_FAVORITES.equals(activeCat) && isFavoriteChannel(channelIndex))
                 || activeCat.equals(curCh.category);
         if (!curInActiveCat) {
             selectedCategoryIndex = 1; // 全部

@@ -30,7 +30,8 @@
 
 | 分类 | 数量 | 频道覆盖 | 官方来源 | 播放引擎 | UA 策略 |
 |------|------|----------|----------|----------|---------|
-| **央视** | 33 套 | CCTV-1/2/4(亚欧美)/5/5+/7/9~17 | `tv.cctv.com` | WebView | 移动 UA |
+| **央视** | 33 套 | CCTV-1 / CCTV-5 / CCTV-5+（主源央视频 1080P，含央视网备用源） | `yangshipin.cn` / `tv.cctv.com` | WebView (CMG WASM MSE) / WebView | 双源自动切 |
+| | | CCTV-2/4(亚)/7/9~17（主源央视网，含央视频 1080P 备用源）、CCTV-4(欧/美) | `tv.cctv.com` / `yangshipin.cn` | WebView / CMG WASM MSE | 双源自动切 |
 | | | CCTV-3/8/16(4K)/4K/8K、风云/第一/怀旧剧场（限免）、CGTN 6 套 | `yangshipin.cn` | WebView (CMG WASM MSE) | 桌面 UA |
 | | | CCTV-6 电影、中国教育电视台 1 套 (CETV-1) | `yangshipin.cn` | ExoPlayer 原生硬解 | 桌面 UA |
 | **卫视** | 29 套 | 北京/东方/江苏/浙江/湖南/广东/深圳/四川/山东/河南/湖北/安徽/辽宁/天津/重庆/黑龙江/吉林/河北/福建东南/江西/云南/贵州/广西/海南/新疆卫视 | `yangshipin.cn` | WebView WASM / ExoPlayer | 桌面 UA |
@@ -42,7 +43,8 @@
 | | | 福建综合/新闻 (2 套) | `live.fjtv.net` | ExoPlayer 原生硬解 | 桌面 UA |
 | | | 河北经济生活/都市/文旅体育/少儿科教/三农频道 (5 套) | `www.hebtv.com` | ExoPlayer 原生硬解 | 桌面 UA |
 
-> - 部分频道（如 CCTV-1、福建综合、海峡卫视）在特定影视剧或赛事时段会由官网提示“因版权问题暂时无法观看”，属官方源正常行为；可随时前往 [实时频道状态面板](https://cctvfreebox-status.pages.dev) 核对官方源状态。
+> - 15 套核心央视频道内置「央视频 1080P / 央视网」双官方线路：CCTV-1 / CCTV-5 / CCTV-5+ 默认走央视频 1080P 主源以规避影视剧与赛事版权时段限制；任一线路遇官方版权提示或超时断流时，应用可在 1–2 秒内自动切换另一官方源，亦可在快捷栏手动切线路。
+> - 少数单源频道（如福建综合、海峡卫视）在特定版权时段可能由官网提示“暂时无法观看”，可前往 [实时频道状态面板](https://cctvfreebox-status.pages.dev) 核对官方源状态。
 > - 央视频 10 个 VIP 付费频道、港澳台锁区/直连不可达台站及无网页直播流的省台未收录。
 
 ---
@@ -53,7 +55,7 @@
 |------|------------|----------|
 | 上一台 / 下一台（零黑屏防抖预览） | `▲` / `▼`（可在快捷栏反转方向）、`CH±`、`PgUp/Dn`（预览中按 `OK` 立即切、`返回` 取消） | 全屏下滑 / 上滑 |
 | 打开频道列表（含收藏与地方分省） | 短按 `OK` / `Enter` | 点击屏幕左侧 1/3 |
-| 呼出底部快捷栏（刷新/收藏/画幅/换台方向） | `▶` 右键 / 长按 `OK` / `菜单`（默认高亮「刷新」，按 `▶`+`OK` 极速刷新） | 点击屏幕中右侧 2/3 |
+| 呼出底部快捷栏（刷新/切线路/收藏/画幅/换台方向） | `▶` 右键 / 长按 `OK` / `菜单`（默认高亮「刷新」，按 `▶`+`OK` 极速刷新） | 点击屏幕中右侧 2/3 |
 | 抽屉内切换分类（收藏/全部/央视/卫视/地方） | `◀` / `▶` | 点击顶部分类标签或两侧箭头 |
 | 抽屉内快翻 / 选台播放 | `▲` / `▼`（支持长按连滚锁视野）、`CH±` / `PgUp/Dn` 翻页 + `OK` | 滑动并点击频道行 |
 | 收藏 / 取消收藏频道 | 抽屉中按 `菜单` 或长按 `OK`；或按 `收藏` 键 | 点击频道右侧 `☆ / ★` 或快捷栏收藏 |
@@ -139,7 +141,7 @@ All 96 channels are verified playable without login on direct Mainland China net
 
 | Category | Count | Coverage | Official Portals | Engine |
 |----------|-------|----------|------------------|--------|
-| **CCTV / CGTN / Edu** | 33 | CCTV-1 to CCTV-17, CCTV-4 (Asia/EU/US), CCTV-5+, CCTV-16(4K), CCTV-4K, CCTV-8K, 3 Limited-Free Theater channels, 6 CGTN channels, CETV-1 | `tv.cctv.com`, `yangshipin.cn` | WebView / CMG WASM MSE / ExoPlayer |
+| **CCTV / CGTN / Edu** | 33 | CCTV-1 / 5 / 5+ (Yangshipin 1080P primary + CCTV.com backup), CCTV-2 / 4(Asia) / 7 / 9–17 (CCTV.com primary + Yangshipin 1080P backup), CCTV-3/4(EU/US)/6/8/16(4K)/4K/8K, 3 Limited-Free Theater channels, 6 CGTN channels, CETV-1 | `yangshipin.cn`, `tv.cctv.com` | Dual-source failover + WebView / WASM / ExoPlayer |
 | **Provincial Satellite** | 29 | 25 major provincial satellite channels via Yangshipin (1080P) + Greater Bay Area Satellite (Domestic & Overseas), Shanxi TV, Haixia TV | `yangshipin.cn`, `gdtv.cn`, `sxrtv.com`, `fjtv.net` | WebView WASM / ExoPlayer |
 | **Local / Regional** | 34 | Guangxi (6), Shanghai Kankanews (5), Guangdong GDTV (9), Zhejiang CZTV (7), Fujian FJTV (2), Hebei HEBTV (5) | `gxtv.cn`, `kankanews.com`, `gdtv.cn`, `cztv.com`, `fjtv.net`, `hebtv.com` | ExoPlayer / WebView / WebGL |
 
@@ -151,7 +153,7 @@ Live channel health is monitored every 15 minutes from a Mainland China node and
 |--------|-----------|-------|
 | Prev / Next channel (zero-blackout preview zap) | `DPAD_UP` / `DPAD_DOWN` (reversible), `CH±`, `PgUp/Dn` (`OK` confirm / `BACK` cancel) | Swipe down / up |
 | Open channel drawer (Favorites + Categories) | Short-press `OK` / `Enter` | Tap left 1/3 of screen |
-| Quick control bar (Reload / Fav / Aspect / Key Dir) | `DPAD_RIGHT` / Long-press `OK` / `MENU` (`Reload` focused first) | Tap center/right 2/3 |
+| Quick control bar (Reload / Switch Source / Fav / Aspect / Key Dir) | `DPAD_RIGHT` / Long-press `OK` / `MENU` (`Reload` focused first) | Tap center/right 2/3 |
 | Switch category (`Favorites / All / CCTV / Satellite / Local`) | `DPAD_LEFT` / `DPAD_RIGHT` (drawer open) | Tap category tab or arrows |
 | Favorite / Unfavorite channel | `MENU` or long-press `OK` in drawer / `BOOKMARK` | Tap `☆ / ★` or quick bar |
 | Direct number jump (live preview + backspace) | `0`–`9`, numpad, `DEL` backspace, `OK` confirm | — |
