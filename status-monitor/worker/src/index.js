@@ -1,11 +1,6 @@
 const SNAPSHOT_KEY = "snapshot_v1";
-const FEEDBACK_KEY = "feedback_v1";
 const MAX_HISTORY_POINTS = 48;
 const MAX_INGEST_BYTES = 512 * 1024;
-const FEEDBACK_WINDOW_MS = 30 * 60 * 1000;
-const FEEDBACK_COOLDOWN_MS = 10 * 60 * 1000;
-
-const ALLOWED_REASONS = new Set(["black", "copyright", "lag", "other"]);
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -52,14 +47,6 @@ async function constantTimeBearerMatch(authHeader, expectedSecret) {
     diff |= a[i] ^ b[i];
   }
   return diff === 0;
-}
-
-async function hashClientKey(ip, channelId) {
-  const data = new TextEncoder().encode(`${ip || "unknown"}::${channelId}`);
-  const buf = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(buf).slice(0, 8))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
 }
 
 function statusCode(status) {
@@ -153,11 +140,12 @@ function renderStatusCardSvg(rawSnap, theme = "light") {
 </svg>`;
   }
 
-  const sum = latest.summary || { total: 0, ok: 0, degraded: 0, down: 0 };
+  const sum = latest.summary || { total: latest.channels.length, ok: 0, degraded: 0, down: 0 };
+  const totalCount = sum.total || latest.channels.length;
   const dotColor = sum.down > 0 ? pal.down : sum.degraded > 0 ? pal.warn : pal.ok;
   const headline =
     sum.down === 0 && sum.degraded === 0
-      ? `全部 ${sum.total} 个官方频道正常`
+      ? `全部 ${totalCount} 个官方频道正常`
       : sum.down === 0
       ? `${sum.ok} 个频道正常，${sum.degraded} 个受限或偏慢`
       : `${sum.down} 个频道异常，${sum.ok} 个正常`;
@@ -173,10 +161,17 @@ function renderStatusCardSvg(rawSnap, theme = "light") {
     return { cat, ok, total: arr.length };
   });
 
-  // Platform counts (up to 9)
+  // Dynamic platform grid (supports any number of platforms without truncation)
   const platMap = new Map();
   for (const ch of latest.channels) {
-    const cur = platMap.get(ch.platform) || { name: ch.platform, ok: 0, degraded: 0, down: 0, total: 0, latSum: 0 };
+    const cur = platMap.get(ch.platform) || {
+      name: ch.platform,
+      ok: 0,
+      degraded: 0,
+      down: 0,
+      total: 0,
+      latSum: 0,
+    };
     cur.total += 1;
     if (ch.status === "ok") cur.ok += 1;
     else if (ch.status === "degraded") cur.degraded += 1;
@@ -184,8 +179,8 @@ function renderStatusCardSvg(rawSnap, theme = "light") {
     cur.latSum += Number(ch.latencyMs) || 0;
     platMap.set(ch.platform, cur);
   }
-  const plats = Array.from(platMap.values()).slice(0, 9);
-  const platRows = Math.ceil(plats.length / 3);
+  const plats = Array.from(platMap.values());
+  const platRows = Math.max(1, Math.ceil(plats.length / 3));
 
   const issues = latest.channels.filter((c) => c.status !== "ok");
   const hasIssues = issues.length > 0;
@@ -203,7 +198,7 @@ function renderStatusCardSvg(rawSnap, theme = "light") {
   for (let i = catStats.length - 1; i >= 0; i--) {
     const cs = catStats[i];
     const label = `${cs.cat} ${cs.ok}/${cs.total}`;
-    const pw = 92;
+    const pw = 88;
     px -= pw;
     catPillsSvg += `
     <rect x="${px}" y="22" width="${pw}" height="26" rx="6" fill="${pal.pillBg}"/>
@@ -220,11 +215,12 @@ function renderStatusCardSvg(rawSnap, theme = "light") {
     const y = gridTop + row * rowH;
     const c = p.down > 0 ? pal.down : p.degraded > 0 ? pal.warn : pal.ok;
     const avgLat = p.total ? Math.round(p.latSum / p.total) : 0;
+    const latLabel = avgLat >= 1000 ? `${(avgLat / 1000).toFixed(1)}s` : `${avgLat}ms`;
     platSvg += `
     <rect x="${x}" y="${y}" width="252" height="26" rx="6" fill="${pal.card}" stroke="${pal.border}"/>
     <circle cx="${x + 14}" cy="${y + 13}" r="3.5" fill="${c}"/>
-    <text x="${x + 25}" y="${y + 17}" font-family="${font}" font-size="12.5" font-weight="500" fill="${pal.text}">${escapeXml(p.name)}</text>
-    <text x="${x + 240}" y="${y + 17}" text-anchor="end" font-family="${font}" font-size="11.5" fill="${pal.sub}">${p.ok}/${p.total}  ${avgLat}ms</text>`;
+    <text x="${x + 25}" y="${y + 17}" font-family="${font}" font-size="12" font-weight="500" fill="${pal.text}">${escapeXml(p.name)}</text>
+    <text x="${x + 240}" y="${y + 17}" text-anchor="end" font-family="${font}" font-size="11" fill="${pal.sub}">${p.ok}/${p.total}  ${latLabel}</text>`;
   });
 
   // 24-slot history uptime bar
@@ -266,23 +262,9 @@ function renderStatusCardSvg(rawSnap, theme = "light") {
   <line x1="24" y1="${historyTop - 10}" x2="${W - 24}" y2="${historyTop - 10}" stroke="${pal.divider}"/>
   <text x="24" y="${historyTop + 14}" font-family="${font}" font-size="12" fill="${pal.sub}">近期巡检（15分钟/次）</text>
   ${barsSvg}
-  <text x="${W - 24}" y="${historyTop + 14}" text-anchor="end" font-family="${font}" font-size="12" fill="${pal.muted}">点击查看全部 95 台明细</text>
+  <text x="${W - 24}" y="${historyTop + 14}" text-anchor="end" font-family="${font}" font-size="12" fill="${pal.muted}">点击查看全部 ${totalCount} 台明细</text>
   ${issueSvg}
 </svg>`;
-}
-
-function pruneFeedback(raw, now) {
-  const cutoff = now - FEEDBACK_WINDOW_MS;
-  const events = Array.isArray(raw?.events)
-    ? raw.events.filter((e) => e && typeof e.ts === "number" && e.ts >= cutoff)
-    : [];
-  const counts = {};
-  for (const e of events) {
-    if (!counts[e.ch]) counts[e.ch] = { total: 0, reasons: {} };
-    counts[e.ch].total += 1;
-    counts[e.ch].reasons[e.r] = (counts[e.ch].reasons[e.r] || 0) + 1;
-  }
-  return { events: events.slice(-600), counts };
 }
 
 export default {
@@ -303,19 +285,14 @@ export default {
 
     if (pathname === "/api/status" && request.method === "GET") {
       try {
-        const [rawSnap, rawFb] = await Promise.all([
-          env.STATUS_KV.get(SNAPSHOT_KEY, "json"),
-          env.STATUS_KV.get(FEEDBACK_KEY, "json"),
-        ]);
+        const rawSnap = await env.STATUS_KV.get(SNAPSHOT_KEY, "json");
         const now = Date.now();
-        const fb = pruneFeedback(rawFb, now);
         if (!rawSnap) {
           return jsonResponse(
             {
               initialized: false,
               latest: null,
               history: [],
-              feedback: fb.counts,
               serverTime: now,
             },
             200,
@@ -327,7 +304,6 @@ export default {
             initialized: true,
             latest: rawSnap.latest,
             history: rawSnap.history || [],
-            feedback: fb.counts,
             serverTime: now,
           },
           200,
@@ -485,44 +461,9 @@ export default {
       return jsonResponse({ ok: true, summary, historyLen: history.length }, 200);
     }
 
-    if (pathname === "/api/feedback" && request.method === "POST") {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ error: "Invalid JSON" }, 400);
-      }
-      const chNum = Number(body?.channelNum);
-      const reason = String(body?.reason || "black");
-      if (!Number.isInteger(chNum) || chNum < 1 || chNum > 200) {
-        return jsonResponse({ error: "Invalid channelNum" }, 400);
-      }
-      if (!ALLOWED_REASONS.has(reason)) {
-        return jsonResponse({ error: "Invalid reason" }, 400);
-      }
-
-      const now = Date.now();
-      const ip = request.headers.get("cf-connecting-ip") || "local";
-      const clientHash = await hashClientKey(ip, chNum);
-      const rawFb = await env.STATUS_KV.get(FEEDBACK_KEY, "json");
-      const pruned = pruneFeedback(rawFb, now);
-
-      const recentSame = pruned.events.some(
-        (e) => e.h === clientHash && now - e.ts < FEEDBACK_COOLDOWN_MS
-      );
-      if (recentSame) {
-        return jsonResponse(
-          { ok: false, rateLimited: true, message: "10 分钟内已提交过该频道反馈" },
-          429
-        );
-      }
-
-      pruned.events.push({ ts: now, ch: String(chNum), r: reason, h: clientHash });
-      const updated = pruneFeedback({ events: pruned.events }, now);
-      await env.STATUS_KV.put(FEEDBACK_KEY, JSON.stringify({ events: updated.events }));
-
-      console.log(JSON.stringify({ event: "feedback_recorded", ch: chNum, reason }));
-      return jsonResponse({ ok: true, count: updated.counts[String(chNum)]?.total || 1 }, 200);
+    // Public unauthenticated /api/feedback endpoint intentionally removed to protect KV write quota.
+    if (pathname === "/api/feedback") {
+      return jsonResponse({ error: "Endpoint removed" }, 410);
     }
 
     if (env.ASSETS) {

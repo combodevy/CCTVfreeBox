@@ -2,10 +2,14 @@ package com.example.cctvofficialnavigator;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.UiModeManager;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -36,6 +40,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -50,15 +55,18 @@ import com.google.android.exoplayer2.source.hls.HlsMediaSource;
 import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 import com.google.android.exoplayer2.video.VideoSize;
 
+import org.json.JSONArray;
 import org.json.JSONTokener;
 
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -66,29 +74,45 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Remote-first Android TV navigator for official CCTV live web pages.
+ * Remote-first & touch-friendly Android TV live broadcast player for official China broadcast pages.
  *
- * - Most channels load official tv.cctv.com / tv.gxtv.cn pages inside WebView with fullscreen CSS/JS.
- * - CCTV-6 (yangshipin.cn desktop page) intercepts clean HLS and plays natively via ExoPlayer + TextureView.
- * - Guangxi TV (tv.gxtv.cn) plays encrypted source=2 streams via built-in DHYPlayer WebGL canvas (#dhc-canvas).
- * - A native TV loading curtain hides raw page loading/default video posters and fades out smoothly on first frame.
+ * v2.2.0 architecture:
+ * - Dual-engine playback: WebView fullscreen (CCTV / Yangshipin WASM / Shanghai / Guangxi WebGL)
+ *   + native ExoPlayer TextureView (Yangshipin clean HLS / Guangdong / Zhejiang / Fujian / Hebei / Shanxi).
+ * - Full-lifecycle ExoPlayer self-healing (token expiry / STATE_ENDED / buffering watchdog).
+ * - Debounced rapid channel zapping, favorites drawer with regional grouping, 3-mode aspect ratio,
+ *   touch quick-control bar, and interactive recovery actions on timeout/error.
  */
 public final class MainActivity extends Activity {
     private static final String TAG = "CCTV-TV";
     private static final String PREFS_NAME = "cctv_box_prefs";
     private static final String KEY_LAST_CHANNEL_INDEX = "last_channel_index";
+    private static final String KEY_LAST_CHANNEL_URL = "last_channel_url";
+    private static final String KEY_FAVORITE_URLS = "favorite_channel_urls_v1";
+    private static final String KEY_ASPECT_MODE = "aspect_mode_v1";
     private static final String SAVED_CHANNEL_INDEX = "channel_index";
 
-    private static final long CHANNEL_HINT_DURATION_MS = 2500L;
-    private static final long STATUS_HINT_DURATION_MS = 2200L;
-    private static final long DRAWER_AUTO_HIDE_MS = 8000L;
+    private static final long CHANNEL_HINT_DURATION_MS = 2800L;
+    private static final long STATUS_HINT_DURATION_MS = 2400L;
+    private static final long DRAWER_AUTO_HIDE_MS = 9000L;
+    private static final long CONTROL_BAR_AUTO_HIDE_MS = 4500L;
     private static final long LOADING_MAX_WAIT_MS = 6500L;
     private static final long DOUBLE_BACK_EXIT_MS = 2000L;
+    private static final long CHANNEL_ZAP_DEBOUNCE_MS = 360L;
+    private static final long EXO_BUFFER_WATCHDOG_MS = 16000L;
+    private static final long EXO_BACKGROUND_RESYNC_MS = 8000L;
+    private static final int DRAWER_PAGE_STEP = 7;
 
-    /**
-     * 桌面 Chrome UA。仅对央视频桌面端直播页 (yangshipin.cn/tv/home?pid=*) 使用,
-     * 其余频道一律保持系统默认移动 UA。
-     */
+    private static final int ASPECT_FIT = 0;      // 自适应 (contain)
+    private static final int ASPECT_CROP = 1;     // 铺满裁边 (cover)
+    private static final int ASPECT_STRETCH = 2;  // 全屏拉伸 (fill)
+
+    private static final String CAT_FAVORITES = "收藏";
+    private static final String CAT_ALL = "全部";
+    private static final String[] DRAWER_CATEGORIES = {
+            CAT_FAVORITES, CAT_ALL, Channel.CAT_CCTV, Channel.CAT_WEISHI, Channel.CAT_LOCAL
+    };
+
     private static final String DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
@@ -127,7 +151,15 @@ public final class MainActivity extends Activity {
             "    }" +
             "    for(var j=0;j<vs.length;j++){" +
             "      if((vs[j].currentSrc||vs[j].src)&&vs[j].paused){" +
-            "        try{vs[j].muted=true;var fp=vs[j].play();if(fp&&fp.catch)fp.catch(function(){});}catch(e){}" +
+            "        try{" +
+            "          vs[j].muted=false;vs[j].volume=1;" +
+            "          var fp=vs[j].play();" +
+            "          if(fp&&fp.catch){" +
+            "            (function(vid){" +
+            "              fp.catch(function(){try{vid.muted=true;var p2=vid.play();if(p2&&p2.then){p2.then(function(){setTimeout(function(){try{vid.muted=false;vid.volume=1;}catch(e){}},350);}).catch(function(){});}}catch(e){}});" +
+            "            })(vs[j]);" +
+            "          }" +
+            "        }catch(e){}" +
             "      }" +
             "    }" +
             "  }" +
@@ -184,19 +216,20 @@ public final class MainActivity extends Activity {
             "        }" +
             "      }catch(err){}" +
             "    }" +
+            "    var fitMode=window.__cctvFitMode||'contain';" +
             "    var hasPlayingVideo=false;" +
             "    for(var vi=0;vi<vs2.length;vi++){" +
             "      try{" +
             "        var vv=vs2[vi];" +
             "        if(!vv.paused&&vv.videoWidth>0)hasPlayingVideo=true;" +
-            "        if(!vv.__cctvStyled||vv.style.position!=='relative'){" +
-            "          vv.__cctvStyled=1;" +
+            "        if(!vv.__cctvStyled||vv.style.position!=='relative'||vv.__cctvAppliedFit!==fitMode){" +
+            "          vv.__cctvStyled=1;vv.__cctvAppliedFit=fitMode;" +
             "          vv.style.setProperty('position','relative','important');" +
             "          vv.style.setProperty('width','100%','important');vv.style.setProperty('height','100%','important');" +
             "          vv.style.setProperty('min-width','100%','important');vv.style.setProperty('min-height','100%','important');" +
             "          vv.style.setProperty('max-width','none','important');vv.style.setProperty('max-height','none','important');" +
             "          vv.style.setProperty('left','0','important');vv.style.setProperty('top','0','important');" +
-            "          vv.style.setProperty('object-fit','contain','important');" +
+            "          vv.style.setProperty('object-fit',fitMode,'important');" +
             "          vv.style.setProperty('background','#000','important');vv.style.setProperty('display','block','important');" +
             "          vv.style.setProperty('visibility','visible','important');vv.style.setProperty('opacity','1','important');" +
             "          vv.style.setProperty('transform','none','important');vv.style.setProperty('overflow','visible','important');" +
@@ -236,14 +269,19 @@ public final class MainActivity extends Activity {
     private WebView webView;
     private FrameLayout rootContainer;
 
-    // 原生换台加载遮罩
+    // 原生换台加载遮罩 + 失败可操作恢复栏
     private FrameLayout loadingOverlay;
     private TextView loadingChannelBadge;
     private TextView loadingChannelName;
     private ProgressBar loadingProgressBar;
     private ProgressBar loadingSpinner;
     private TextView loadingStatusText;
+    private TextView loadingControlsHint;
+    private LinearLayout loadingActionBar;
+    private TextView[] loadingActionButtons;
+    private int selectedLoadingActionIndex = 0;
     private boolean loadingOverlayVisible = false;
+    private boolean loadingActionBarVisible = false;
     private int currentLoadingProgress = 0;
 
     // 左上角频道胶囊卡片
@@ -251,9 +289,25 @@ public final class MainActivity extends Activity {
     private TextView channelHintNum;
     private TextView channelHint;
     private TextView channelHintSub;
+    private String lastKnownQualityLabel = "高清直播";
 
     // 右上角状态反馈胶囊
     private TextView progressHint;
+
+    // 底部极简快捷控制栏（手势点击中/右区域 或 遥控器菜单键呼出）
+    private HorizontalScrollView quickControlContainer;
+    private LinearLayout quickControlBar;
+    private TextView btnCtrlChannels;
+    private TextView btnCtrlPrev;
+    private TextView btnCtrlNext;
+    private TextView btnCtrlLast;
+    private TextView btnCtrlReload;
+    private TextView btnCtrlFav;
+    private TextView btnCtrlAspect;
+    private TextView[] controlButtons;
+    private boolean controlBarVisible = false;
+    private boolean controlBarKeyboardNav = false;
+    private int selectedControlIndex = 0;
 
     // 左侧频道列表抽屉
     private LinearLayout channelDrawer;
@@ -261,33 +315,44 @@ public final class MainActivity extends Activity {
     private LinearLayout channelCategoryTabs;
     private ScrollView channelListScroll;
     private LinearLayout channelListItems;
-    private static final String[] DRAWER_CATEGORIES = {
-            "全部", Channel.CAT_CCTV, Channel.CAT_WEISHI, Channel.CAT_LOCAL
-    };
-    private int selectedCategoryIndex = 0;
+    private TextView channelDrawerHint;
+    private int selectedCategoryIndex = 1; // 默认「全部」
     private final List<Integer> visibleDrawerIndices = new ArrayList<>();
+    private final List<LinearLayout> visibleDrawerRows = new ArrayList<>();
+    private int selectedListIndex = 0;
+    private int lastHighlightedListIndex = -1;
+    private boolean channelListVisible = false;
+    private boolean drawerOkLongPressed = false;
+    private boolean drawerOkDownSeen = false;
 
     // 居中数字直跳卡片
     private LinearLayout numberInputBox;
     private TextView numberInputHint;
     private TextView numberInputPreview;
 
-    private int channelIndex;
+    // 频道与偏好状态
+    private int channelIndex = 0;
+    private int lastCommittedChannelIndex = -1;
     private int previousChannelIndex = -1;
+    private int channelSwitchCount = 0;
+    private int aspectMode = ASPECT_FIT;
+    private boolean isTvDevice = false;
     private long lastBackPressTimeMs = 0L;
+    private final Set<String> favoriteUrls = new LinkedHashSet<>();
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable hideChannelHint = () -> fadeOutView(channelHintBox, 260L);
-    private final Runnable hideProgressHint = () -> fadeOutView(progressHint, 220L);
+    private final Runnable hideChannelHint = () -> fadeOutView(channelHintBox, 240L);
+    private final Runnable hideProgressHint = () -> fadeOutView(progressHint, 200L);
     private final Runnable autoHideDrawerRunnable = this::hideChannelList;
+    private final Runnable autoHideControlBarRunnable = this::hideQuickControlBar;
     private Runnable loadingFallbackRunnable;
     private Runnable netErrorRetryRunnable;
+    private Runnable pendingZapRunnable;
+    private Runnable exoBufferWatchdogRunnable;
+    private Runnable exoRecoveryRunnable;
+    private Runnable drawerOkLongPressRunnable;
 
     private GestureDetector gestureDetector;
-
-    // 频道列表状态
-    private boolean channelListVisible = false;
-    private int selectedListIndex = 0;
     private List<Integer> sortedChannelIndices;
 
     // 数字输入缓冲
@@ -309,18 +374,21 @@ public final class MainActivity extends Activity {
     private volatile boolean isDestroyed = false;
     private volatile int autoReloadCount = 0;
     private static final int MAX_AUTO_RELOAD = 2;
+    private int exoRecoveryCount = 0;
+    private static final int MAX_EXO_RECOVERY = 3;
     private int redirectRetryCount = 0;
     private static final int MAX_REDIRECT_RETRY = 3;
+    private long exoPausedAtMs = 0L;
 
     private volatile boolean pausedByLifecycle = false;
 
-    // HTML5 全屏自定义视图
+    // HTML5 全屏自定义视图（仅被动兼容网页自身全屏回调）
     private View customFullscreenView;
     private WebChromeClient.CustomViewCallback customFullscreenCallback;
 
     private volatile String expectedOfficialUrl;
 
-    // ExoPlayer 原生播放器（CCTV-6）
+    // ExoPlayer 原生播放器
     private ExoPlayer exoPlayer;
     private TextureView exoPlayerView;
     private int exoVideoWidth = 0;
@@ -341,9 +409,46 @@ public final class MainActivity extends Activity {
             window.setAttributes(lp);
         }
 
+        isTvDevice = detectTvDevice();
         setContentView(R.layout.activity_main);
+        bindViews();
+        loadPersistedPreferences(savedInstanceState);
+        setupActionButtons();
+        applyAdaptiveHints();
+
+        rootContainer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                updateExoPlayerViewTransform();
+            }
+        });
+
+        setupGestureDetector();
+        configureWebView();
+        enterImmersiveMode();
+        commitLoadChannel(channelIndex, false, null);
+    }
+
+    private boolean detectTvDevice() {
+        try {
+            UiModeManager uiModeManager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+            if (uiModeManager != null
+                    && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+                return true;
+            }
+            PackageManager pm = getPackageManager();
+            if (pm != null && (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                    || pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION))) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private void bindViews() {
         rootContainer = findViewById(R.id.root_container);
         webView = findViewById(R.id.live_web_view);
+        webView.setBackgroundColor(Color.BLACK);
 
         loadingOverlay = findViewById(R.id.loading_overlay);
         loadingChannelBadge = findViewById(R.id.loading_channel_badge);
@@ -351,6 +456,13 @@ public final class MainActivity extends Activity {
         loadingProgressBar = findViewById(R.id.loading_progress_bar);
         loadingSpinner = findViewById(R.id.loading_spinner);
         loadingStatusText = findViewById(R.id.loading_status_text);
+        loadingControlsHint = findViewById(R.id.loading_controls_hint);
+        loadingActionBar = findViewById(R.id.loading_action_bar);
+        loadingActionButtons = new TextView[] {
+                findViewById(R.id.btn_loading_retry),
+                findViewById(R.id.btn_loading_last),
+                findViewById(R.id.btn_loading_next)
+        };
 
         channelHintBox = findViewById(R.id.channel_hint_box);
         channelHintNum = findViewById(R.id.channel_hint_num);
@@ -358,80 +470,408 @@ public final class MainActivity extends Activity {
         channelHintSub = findViewById(R.id.channel_hint_sub);
         progressHint = findViewById(R.id.progress_hint);
 
+        quickControlContainer = findViewById(R.id.quick_control_container);
+        quickControlBar = findViewById(R.id.quick_control_bar);
+        btnCtrlChannels = findViewById(R.id.btn_ctrl_channels);
+        btnCtrlPrev = findViewById(R.id.btn_ctrl_prev);
+        btnCtrlNext = findViewById(R.id.btn_ctrl_next);
+        btnCtrlLast = findViewById(R.id.btn_ctrl_last);
+        btnCtrlReload = findViewById(R.id.btn_ctrl_reload);
+        btnCtrlFav = findViewById(R.id.btn_ctrl_fav);
+        btnCtrlAspect = findViewById(R.id.btn_ctrl_aspect);
+        controlButtons = new TextView[] {
+                btnCtrlChannels, btnCtrlPrev, btnCtrlNext, btnCtrlLast,
+                btnCtrlReload, btnCtrlFav, btnCtrlAspect
+        };
+
         channelDrawer = findViewById(R.id.channel_drawer);
         channelDrawerCount = findViewById(R.id.channel_drawer_count);
         channelCategoryTabs = findViewById(R.id.channel_category_tabs);
         channelListScroll = findViewById(R.id.channel_list_scroll);
         channelListItems = findViewById(R.id.channel_list_items);
+        channelDrawerHint = findViewById(R.id.channel_drawer_hint);
 
         numberInputBox = findViewById(R.id.number_input_box);
         numberInputHint = findViewById(R.id.number_input_hint);
         numberInputPreview = findViewById(R.id.number_input_preview);
+    }
 
-        webView.setBackgroundColor(Color.BLACK);
-
-        rootContainer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
-                updateExoPlayerViewAspectRatio();
-            }
-        });
-
+    private void loadPersistedPreferences(Bundle savedInstanceState) {
         buildSortedChannelList();
         channelDrawerCount.setText("共 " + sortedChannelIndices.size() + " 套");
 
-        if (savedInstanceState != null) {
-            channelIndex = savedInstanceState.getInt(SAVED_CHANNEL_INDEX, 0);
-        } else {
-            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            channelIndex = prefs.getInt(KEY_LAST_CHANNEL_INDEX, 0);
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        aspectMode = prefs.getInt(KEY_ASPECT_MODE, ASPECT_FIT);
+        if (aspectMode < ASPECT_FIT || aspectMode > ASPECT_STRETCH) {
+            aspectMode = ASPECT_FIT;
         }
 
+        // 加载收藏频道列表（按 officialUrl 持久化，增删频道永不串台）
+        favoriteUrls.clear();
+        String favJson = prefs.getString(KEY_FAVORITE_URLS, null);
+        if (favJson != null && !favJson.isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(favJson);
+                for (int i = 0; i < arr.length(); i++) {
+                    String u = arr.optString(i, "");
+                    if (!u.isEmpty()) favoriteUrls.add(u);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 恢复上次观看频道：优先 savedInstanceState，其次 officialUrl，最后兼容旧版数组下标
+        if (savedInstanceState != null) {
+            channelIndex = normalizeChannelIndex(savedInstanceState.getInt(SAVED_CHANNEL_INDEX, 0));
+        } else {
+            String lastUrl = prefs.getString(KEY_LAST_CHANNEL_URL, null);
+            int byUrl = findChannelIndexByUrl(lastUrl);
+            if (byUrl >= 0) {
+                channelIndex = byUrl;
+            } else {
+                channelIndex = normalizeChannelIndex(prefs.getInt(KEY_LAST_CHANNEL_INDEX, 0));
+            }
+        }
+    }
+
+    private int findChannelIndexByUrl(String url) {
+        if (url == null || url.isEmpty()) return -1;
+        for (int i = 0; i < ChannelCatalog.CHANNELS.size(); i++) {
+            if (url.equals(ChannelCatalog.CHANNELS.get(i).officialUrl)) return i;
+        }
+        return -1;
+    }
+
+    private int normalizeChannelIndex(int idx) {
+        int count = ChannelCatalog.CHANNELS.size();
+        return ((idx % count) + count) % count;
+    }
+
+    private void saveFavorites() {
+        JSONArray arr = new JSONArray();
+        for (String u : favoriteUrls) arr.put(u);
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_FAVORITE_URLS, arr.toString())
+                .apply();
+    }
+
+    private void applyAdaptiveHints() {
+        if (isTvDevice) {
+            loadingControlsHint.setText("▲ ▼ 换台    OK 频道列表    0-9 数字直跳    菜单 更多操作    ◀ 回看    ▶ 刷新");
+            channelDrawerHint.setText("◀▶ 分类   ▲▼ 选台   OK 播放   长按OK/菜单 收藏   返回 关闭");
+        } else {
+            loadingControlsHint.setText("上下滑动换台    点左侧打开频道列表    点中右侧呼出控制栏    双击刷新");
+            channelDrawerHint.setText("点击分类切换   点击频道播放   点击右侧 ☆ 收藏常看频道");
+        }
+    }
+
+    private void setupActionButtons() {
+        loadingActionButtons[0].setOnClickListener(v -> reloadCurrentChannel());
+        loadingActionButtons[1].setOnClickListener(v -> switchToPreviousChannel());
+        loadingActionButtons[2].setOnClickListener(v -> switchRelativeChannelImmediate(1));
+
+        btnCtrlChannels.setOnClickListener(v -> {
+            hideQuickControlBar();
+            showChannelList();
+        });
+        btnCtrlPrev.setOnClickListener(v -> {
+            hideQuickControlBar();
+            switchRelativeChannelDebounced(-1);
+        });
+        btnCtrlNext.setOnClickListener(v -> {
+            hideQuickControlBar();
+            switchRelativeChannelDebounced(1);
+        });
+        btnCtrlLast.setOnClickListener(v -> {
+            hideQuickControlBar();
+            switchToPreviousChannel();
+        });
+        btnCtrlReload.setOnClickListener(v -> {
+            hideQuickControlBar();
+            reloadCurrentChannel();
+        });
+        btnCtrlFav.setOnClickListener(v -> {
+            toggleFavoriteForIndex(channelIndex);
+            refreshQuickControlLabels();
+            resetControlBarAutoHide();
+        });
+        btnCtrlAspect.setOnClickListener(v -> {
+            cycleAspectMode();
+            refreshQuickControlLabels();
+            resetControlBarAutoHide();
+        });
+    }
+
+    private void setupGestureDetector() {
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            private static final int SWIPE_THRESHOLD = 100;
+            private static final int SWIPE_THRESHOLD = 95;
             private static final int SWIPE_VELOCITY_THRESHOLD = 100;
 
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
-                if (!channelListVisible) {
-                    showChannelList();
+                if (channelListVisible) return false;
+                if (controlBarVisible) {
+                    hideQuickControlBar();
                     return true;
                 }
-                return false;
+                int width = rootContainer != null ? rootContainer.getWidth() : 0;
+                if (width > 0 && e.getX() < width * 0.33f) {
+                    showChannelList();
+                } else {
+                    showQuickControlBar(false);
+                }
+                return true;
             }
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (!channelListVisible) {
-                    reloadCurrentChannel();
-                    return true;
-                }
-                return false;
+                if (channelListVisible) return false;
+                hideQuickControlBar();
+                reloadCurrentChannel();
+                return true;
             }
 
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
                 if (channelListVisible || e1 == null || e2 == null) return false;
                 float diffY = e2.getY() - e1.getY();
-                if (Math.abs(diffY) > SWIPE_THRESHOLD && Math.abs(velocityY) > SWIPE_VELOCITY_THRESHOLD) {
+                float diffX = e2.getX() - e1.getX();
+                if (Math.abs(diffY) > Math.abs(diffX)
+                        && Math.abs(diffY) > SWIPE_THRESHOLD
+                        && Math.abs(velocityY) > SWIPE_VELOCITY_THRESHOLD) {
+                    hideQuickControlBar();
                     if (diffY < 0) {
-                        switchRelativeChannel(1);
+                        switchRelativeChannelDebounced(1);
                     } else {
-                        switchRelativeChannel(-1);
+                        switchRelativeChannelDebounced(-1);
                     }
                     return true;
                 }
                 return false;
             }
         });
+    }
 
-        configureWebView();
-        enterImmersiveMode();
-        loadChannel(channelIndex);
+    // ==================== 画面比例三档切换 ====================
+
+    private String getAspectCssValue() {
+        switch (aspectMode) {
+            case ASPECT_CROP: return "cover";
+            case ASPECT_STRETCH: return "fill";
+            default: return "contain";
+        }
+    }
+
+    private String getAspectModeName() {
+        switch (aspectMode) {
+            case ASPECT_CROP: return "铺满";
+            case ASPECT_STRETCH: return "拉伸";
+            default: return "自适应";
+        }
+    }
+
+    private void cycleAspectMode() {
+        aspectMode = (aspectMode + 1) % 3;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_ASPECT_MODE, aspectMode)
+                .apply();
+        applyAspectModeToActivePlayer();
+        showStatusToast("画面比例：" + getAspectModeName());
+    }
+
+    private void applyAspectModeToActivePlayer() {
+        if (exoPlayerActive) {
+            updateExoPlayerViewTransform();
+        }
+        if (webView != null && !isDestroyed && !exoPlayerActive) {
+            applyWebViewAspectMode(webView);
+        }
+    }
+
+    private void applyWebViewAspectMode(WebView view) {
+        if (view == null || isDestroyed) return;
+        String fit = getAspectCssValue();
+        String js =
+                "(function(){" +
+                "  window.__cctvFitMode='" + fit + "';" +
+                "  var sid='cctv-aspect-style';" +
+                "  var st=document.getElementById(sid);" +
+                "  if(!st){st=document.createElement('style');st.id=sid;(document.head||document.documentElement).appendChild(st);}" +
+                "  st.textContent='video,#h5player_player,video[id^=myvideo],#dhc-canvas canvas{object-fit:" + fit + "!important;}';" +
+                "  var nodes=document.querySelectorAll('video,#dhc-canvas canvas');" +
+                "  for(var i=0;i<nodes.length;i++){" +
+                "    try{nodes[i].style.setProperty('object-fit','" + fit + "','important');nodes[i].__cctvAppliedFit='" + fit + "';}catch(e){}" +
+                "  }" +
+                "})()";
+        try {
+            view.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ==================== 收藏频道管理 ====================
+
+    private boolean isFavoriteChannel(int origIdx) {
+        if (origIdx < 0 || origIdx >= ChannelCatalog.CHANNELS.size()) return false;
+        return favoriteUrls.contains(ChannelCatalog.CHANNELS.get(origIdx).officialUrl);
+    }
+
+    private void toggleFavoriteForIndex(int origIdx) {
+        if (origIdx < 0 || origIdx >= ChannelCatalog.CHANNELS.size()) return;
+        Channel ch = ChannelCatalog.CHANNELS.get(origIdx);
+        boolean added;
+        if (favoriteUrls.contains(ch.officialUrl)) {
+            favoriteUrls.remove(ch.officialUrl);
+            added = false;
+        } else {
+            favoriteUrls.add(ch.officialUrl);
+            added = true;
+        }
+        saveFavorites();
+        showStatusToast(added ? ("已收藏 " + ch.name) : ("已取消收藏 " + ch.name));
+        if (channelListVisible) {
+            int prevPos = selectedListIndex;
+            rebuildDrawerListItems(false);
+            if (visibleDrawerIndices.isEmpty()) {
+                selectedListIndex = 0;
+            } else {
+                selectedListIndex = Math.max(0, Math.min(prevPos, visibleDrawerIndices.size() - 1));
+            }
+            updateListHighlight(false);
+        }
+    }
+
+    // ==================== 底部极简快捷控制栏 ====================
+
+    private void refreshQuickControlLabels() {
+        boolean fav = isFavoriteChannel(channelIndex);
+        btnCtrlFav.setText(fav ? "★ 已收藏" : "☆ 收藏");
+        btnCtrlAspect.setText("比例 " + getAspectModeName());
+        btnCtrlLast.setAlpha((previousChannelIndex >= 0 && previousChannelIndex != channelIndex) ? 1f : 0.55f);
+    }
+
+    private void updateControlBarHighlight() {
+        if (controlButtons == null) return;
+        for (int i = 0; i < controlButtons.length; i++) {
+            TextView btn = controlButtons[i];
+            if (i == selectedControlIndex && controlBarKeyboardNav) {
+                btn.setBackgroundResource(R.drawable.bg_channel_item_selected);
+                btn.setTextColor(Color.parseColor("#FF0B0F19"));
+                btn.setTypeface(null, Typeface.BOLD);
+                final TextView targetBtn = btn;
+                quickControlContainer.post(() -> {
+                    int targetX = Math.max(0, targetBtn.getLeft() - dpToPx(36));
+                    quickControlContainer.smoothScrollTo(targetX, 0);
+                });
+            } else {
+                btn.setBackgroundResource(R.drawable.bg_action_btn);
+                boolean isFavActive = (btn == btnCtrlFav && isFavoriteChannel(channelIndex));
+                btn.setTextColor(isFavActive ? Color.parseColor("#FFFBBF24") : Color.WHITE);
+                btn.setTypeface(null, isFavActive ? Typeface.BOLD : Typeface.NORMAL);
+            }
+        }
+    }
+
+    private void showQuickControlBar(boolean fromKeyboard) {
+        if (channelListVisible) hideChannelList();
+        refreshQuickControlLabels();
+        selectedControlIndex = 0;
+        controlBarKeyboardNav = fromKeyboard || isTvDevice;
+        updateControlBarHighlight();
+
+        quickControlContainer.animate().cancel();
+        quickControlContainer.setAlpha(0f);
+        quickControlContainer.setTranslationY(dpToPx(14));
+        quickControlContainer.setVisibility(View.VISIBLE);
+        quickControlContainer.animate().alpha(1f).translationY(0f).setDuration(160L).start();
+        controlBarVisible = true;
+        resetControlBarAutoHide();
+
+        // 同步在左上角柔和展示当前频道信息胶囊
+        if (!loadingOverlayVisible) {
+            Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+            showChannelHint(ch.name, getDisplayNumberForIndex(channelIndex),
+                    lastKnownQualityLabel + "  " + getAspectModeName());
+        }
+    }
+
+    private void hideQuickControlBar() {
+        handler.removeCallbacks(autoHideControlBarRunnable);
+        if (!controlBarVisible) return;
+        controlBarVisible = false;
+        quickControlContainer.animate().cancel();
+        quickControlContainer.animate()
+                .alpha(0f)
+                .translationY(dpToPx(12))
+                .setDuration(130L)
+                .withEndAction(() -> {
+                    quickControlContainer.setVisibility(View.GONE);
+                    quickControlContainer.setAlpha(1f);
+                    quickControlContainer.setTranslationY(0f);
+                })
+                .start();
+    }
+
+    private void resetControlBarAutoHide() {
+        handler.removeCallbacks(autoHideControlBarRunnable);
+        if (controlBarVisible) {
+            handler.postDelayed(autoHideControlBarRunnable, CONTROL_BAR_AUTO_HIDE_MS);
+        }
+    }
+
+    // ==================== 加载遮罩与超时可操作恢复栏 ====================
+
+    private void showLoadingActionBar() {
+        if (!loadingOverlayVisible || isDestroyed) return;
+        loadingActionBarVisible = true;
+        selectedLoadingActionIndex = 0;
+        loadingActionButtons[1].setVisibility(
+                (previousChannelIndex >= 0 && previousChannelIndex != channelIndex) ? View.VISIBLE : View.GONE);
+        loadingActionBar.animate().cancel();
+        loadingActionBar.setAlpha(0f);
+        loadingActionBar.setVisibility(View.VISIBLE);
+        loadingActionBar.animate().alpha(1f).setDuration(180L).start();
+        updateLoadingActionHighlight();
+    }
+
+    private void hideLoadingActionBar() {
+        loadingActionBarVisible = false;
+        loadingActionBar.animate().cancel();
+        loadingActionBar.setVisibility(View.GONE);
+        loadingActionBar.setAlpha(1f);
+    }
+
+    private void updateLoadingActionHighlight() {
+        for (int i = 0; i < loadingActionButtons.length; i++) {
+            TextView btn = loadingActionButtons[i];
+            if (btn.getVisibility() != View.VISIBLE) continue;
+            if (i == selectedLoadingActionIndex) {
+                btn.setBackgroundResource(R.drawable.bg_action_btn_primary);
+                btn.setTextColor(Color.parseColor("#FF0B0F19"));
+                btn.setTypeface(null, Typeface.BOLD);
+            } else {
+                btn.setBackgroundResource(R.drawable.bg_action_btn);
+                btn.setTextColor(Color.WHITE);
+                btn.setTypeface(null, Typeface.NORMAL);
+            }
+        }
+    }
+
+    private void moveLoadingActionSelection(int delta) {
+        if (!loadingActionBarVisible) return;
+        int n = loadingActionButtons.length;
+        for (int step = 0; step < n; step++) {
+            selectedLoadingActionIndex = ((selectedLoadingActionIndex + delta) % n + n) % n;
+            if (loadingActionButtons[selectedLoadingActionIndex].getVisibility() == View.VISIBLE) break;
+        }
+        updateLoadingActionHighlight();
     }
 
     /**
-     * JS -> Android 桥接：视频首帧或广西台 WebGL 画布就绪后立即通知原生层淡出加载遮罩，
-     * 并在检测到硬件解码异常绿屏帧时静默重载恢复。
+     * JS -> Android 桥接：视频首帧或广西台 WebGL 画布就绪后通知原生层淡出加载遮罩，
+     * 并在首帧阶段检测到硬件解码绿屏帧时静默重载恢复。
      */
     private final class CctvBridge {
         @JavascriptInterface
@@ -446,7 +886,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void onGreenFrameDetected(final int gen) {
             handler.post(() -> {
-                if (isDestroyed || gen != loadGeneration || exoPlayerActive) return;
+                if (isDestroyed || gen != loadGeneration || exoPlayerActive || !loadingOverlayVisible) return;
                 Log.w(TAG, "[GREEN_FRAME_RECOVERY] 检测到解码绿屏帧 (gen=" + gen
                         + ", retry=" + autoReloadCount + "/" + MAX_AUTO_RELOAD + ")");
                 if (autoReloadCount < MAX_AUTO_RELOAD && expectedOfficialUrl != null) {
@@ -460,6 +900,7 @@ public final class MainActivity extends Activity {
 
     private static String formatQualityLabel(int vw, int vh, boolean nativeExo) {
         String prefix = nativeExo ? "原生硬解 " : "";
+        if (vh >= 2000 || vw >= 3600) return prefix + "4K 超高清";
         if (vh >= 1000 || vw >= 1800) return prefix + "1080P 超清直播";
         if (vh >= 700 || vw >= 1200) return prefix + "720P 高清直播";
         if (vh > 0) return prefix + vh + "P 高清直播";
@@ -490,10 +931,12 @@ public final class MainActivity extends Activity {
                 .start();
     }
 
-    private void showLoadingOverlay(Channel channel, int displayNum) {
+    private void showLoadingOverlay(Channel channel, int displayNum, String initialStatus) {
         if (loadingFallbackRunnable != null) {
             handler.removeCallbacks(loadingFallbackRunnable);
+            loadingFallbackRunnable = null;
         }
+        hideLoadingActionBar();
         loadingOverlay.animate().cancel();
         loadingOverlay.setAlpha(1f);
         loadingOverlay.setVisibility(View.VISIBLE);
@@ -504,9 +947,7 @@ public final class MainActivity extends Activity {
         loadingChannelName.setText(channel.name);
         loadingProgressBar.setProgress(currentLoadingProgress);
         loadingSpinner.setVisibility(View.VISIBLE);
-        loadingStatusText.setText("正在连接官方直播信号...");
-
-        scheduleLoadingOverlayFallback(loadGeneration);
+        loadingStatusText.setText(initialStatus != null ? initialStatus : "正在连接官方直播信号...");
     }
 
     private void scheduleLoadingOverlayFallback(final int gen) {
@@ -517,13 +958,11 @@ public final class MainActivity extends Activity {
             if (isDestroyed || pausedByLifecycle || gen != loadGeneration || !loadingOverlayVisible
                     || mainFrameErrorGen == gen) return;
             if (committedGeneration != gen) {
-                // 目标频道页面尚未提交，绝不揭开遮罩暴露旧台冻结画面
                 loadingStatusText.setText("信号连接较慢，正在重连官方直播...");
             } else {
-                // 已提交但尚未收到首帧通知：检查是否实际已有健康画面，绝不盲目揭幕暴露黑屏/绿屏/空白页
                 webView.evaluateJavascript(
                         "(function(){" +
-                        "  var v=document.querySelector('video[id^=myvideo]')||document.querySelector('.video-js video')||document.getElementById('h5player_player')||document.querySelector('video');" +
+                        "  var v=document.querySelector('video[id^=myvideo]')||document.querySelector('.video-js video')||document.getElementById('h5player_player')||document.getElementById('cctv-hls-player')||document.querySelector('video');" +
                         "  if(v&&!v.paused&&v.videoWidth>0&&v.readyState>=2&&v.currentTime>0.05){" +
                         "    if((v.__cctvGreenCount&&v.__cctvGreenCount>0)||window.__cctvGreenNotified===" + gen + ")return 'WAIT';" +
                         "    if(window.__cctvCheckFrameHealth&&window.__cctvCheckFrameHealth(v)!=='OK')return 'WAIT';" +
@@ -548,10 +987,11 @@ public final class MainActivity extends Activity {
                 if (!isDestroyed && !pausedByLifecycle && gen == loadGeneration
                         && loadingOverlayVisible && mainFrameErrorGen != gen) {
                     loadingSpinner.setVisibility(View.GONE);
-                    loadingStatusText.setText("信号响应超时，按 ▶ 刷新重试或 ▲▼ 换台");
+                    loadingStatusText.setText("当前频道信号响应超时（部分时段可能受官方版权限制）");
+                    showLoadingActionBar();
                 }
             };
-            handler.postDelayed(loadingFallbackRunnable, 16000L);
+            handler.postDelayed(loadingFallbackRunnable, 15000L);
         };
         handler.postDelayed(loadingFallbackRunnable, LOADING_MAX_WAIT_MS);
     }
@@ -573,12 +1013,16 @@ public final class MainActivity extends Activity {
             handler.removeCallbacks(loadingFallbackRunnable);
             loadingFallbackRunnable = null;
         }
+        hideLoadingActionBar();
+        if (qualitySubtitle != null && !qualitySubtitle.isEmpty()) {
+            lastKnownQualityLabel = qualitySubtitle;
+        }
         if (loadingOverlayVisible) {
             loadingOverlayVisible = false;
             loadingProgressBar.setProgress(100);
-            fadeOutView(loadingOverlay, 260L);
+            fadeOutView(loadingOverlay, 240L);
             Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
-            showChannelHint(ch.name, getDisplayNumberForIndex(channelIndex), qualitySubtitle);
+            showChannelHint(ch.name, getDisplayNumberForIndex(channelIndex), lastKnownQualityLabel);
         } else if (qualitySubtitle != null && channelHintBox.getVisibility() == View.VISIBLE) {
             channelHintSub.setText(qualitySubtitle);
         }
@@ -586,15 +1030,17 @@ public final class MainActivity extends Activity {
 
     private void showStatusToast(String message) {
         if (isDestroyed || message == null || message.isEmpty()) return;
-        String display = message.length() > 60 ? message.substring(0, 60) : message;
+        String display = message.length() > 64 ? message.substring(0, 64) : message;
         progressHint.animate().cancel();
         progressHint.setText(display);
         progressHint.setAlpha(0f);
         progressHint.setVisibility(View.VISIBLE);
-        progressHint.animate().alpha(1f).setDuration(160L).start();
+        progressHint.animate().alpha(1f).setDuration(150L).start();
         handler.removeCallbacks(hideProgressHint);
         handler.postDelayed(hideProgressHint, STATUS_HINT_DURATION_MS);
     }
+
+    // ==================== WebView 配置与拦截 ====================
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private void configureWebView() {
@@ -608,6 +1054,8 @@ public final class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
@@ -616,16 +1064,11 @@ public final class MainActivity extends Activity {
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         try {
             webView.setBackgroundColor(Color.BLACK);
-        } catch (Throwable ignored) {
-        }
-        try {
             settings.setSupportZoom(false);
             settings.setBuiltInZoomControls(false);
             webView.setInitialScale(100);
         } catch (Throwable ignored) {
         }
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
 
         webView.addJavascriptInterface(new CctvBridge(), "CctvBridge");
 
@@ -647,7 +1090,7 @@ public final class MainActivity extends Activity {
                         Log.e(TAG, "防重定向重试已达 " + MAX_REDIRECT_RETRY + " 次上限, 放行");
                     }
                 }
-                return !isOfficialCctvUrl(url);
+                return !isOfficialNavigationUrl(url);
             }
 
             @Override
@@ -697,6 +1140,7 @@ public final class MainActivity extends Activity {
                 }
                 injectM3u8Capture(view);
                 injectFastLoading(view);
+                applyWebViewAspectMode(view);
                 injectAutoFullscreen(view, loadGeneration);
             }
 
@@ -722,15 +1166,11 @@ public final class MainActivity extends Activity {
                     Log.d(TAG, "忽略非目标频道 onPageFinished -> " + shortenUrl(url));
                     return;
                 }
-                if (mainFrameErrorGen == loadGeneration) {
-                    Log.d(TAG, "忽略主文档报错后的 onPageFinished -> " + shortenUrl(url));
-                    return;
-                }
-                if (committedGeneration != loadGeneration) {
-                    Log.d(TAG, "忽略未提交/已中止旧加载的 onPageFinished -> " + shortenUrl(url));
+                if (mainFrameErrorGen == loadGeneration || committedGeneration != loadGeneration) {
                     return;
                 }
                 updateLoadingProgress(80, "正在缓冲高清画面...");
+                applyWebViewAspectMode(view);
                 injectAutoFullscreen(view, loadGeneration);
             }
 
@@ -808,8 +1248,7 @@ public final class MainActivity extends Activity {
                 }
                 final int errCode = error.getErrorCode();
                 final int gen = loadGeneration;
-                String msg = "NET_ERR: " + errCode + " " + desc + " URL=" + reqUrl;
-                Log.e(TAG, msg);
+                Log.e(TAG, "NET_ERR: " + errCode + " " + desc + " URL=" + reqUrl);
 
                 mainFrameErrorGen = gen;
                 committedGeneration = 0;
@@ -835,12 +1274,13 @@ public final class MainActivity extends Activity {
                             triggerChannelAutoRetry(gen, "网络连接异常，正在自动重连...");
                         }
                     };
-                    handler.postDelayed(netErrorRetryRunnable, 2500L);
+                    handler.postDelayed(netErrorRetryRunnable, 2200L);
                 } else if (loadingOverlayVisible) {
                     loadingSpinner.setVisibility(View.GONE);
-                    loadingStatusText.setText("网络连接失败 (" + errCode + ")，按 ▶ 重试或 ▲▼ 换台");
+                    loadingStatusText.setText("网络连接失败 (" + errCode + ")，请选择重试或切换频道");
+                    showLoadingActionBar();
                 } else {
-                    showStatusToast("网络加载失败，按 ▶ 刷新重试");
+                    showStatusToast("网络加载失败，按 ▶ 或双击刷新重试");
                 }
             }
 
@@ -1035,8 +1475,10 @@ public final class MainActivity extends Activity {
     }
 
     private void injectFastLoading(WebView view) {
+        String fit = getAspectCssValue();
         String js =
                 "(function(){" +
+                "  window.__cctvFitMode='" + fit + "';" +
                 "  if(window.__cctvFastLoadingInjected)return;" +
                 "  window.__cctvFastLoadingInjected=true;" +
                 YSH_HELPERS_JS +
@@ -1045,7 +1487,7 @@ public final class MainActivity extends Activity {
                 "    '.jiemuguanwang18950_zhibo_ind01,.zhibo19629_ind01,.playingVideo{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important}'+" +
                 "    '.video_left,.video_right_main,.video_flash,.video_box,#player,#player_container,#live_player{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important;border:0!important}'+" +
                 "    '#J_prismPlayer,#prismPlayer,#live_prismPlayer,.prism-player,#DivVideo,#player .player-container,#player .coordinator,#dhc-canvas{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:fixed!important;left:0!important;top:0!important;background:#000!important;border:0!important;overflow:visible!important}'+" +
-                "    '#dhc-canvas canvas{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;object-fit:contain!important;background:#000!important}'+" +
+                "    '#dhc-canvas canvas{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;object-fit:" + fit + "!important;background:#000!important}'+" +
                 "    '#play-box,#videoBox,#playBox,.player-wrap,.live-wrap{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important}'+" +
                 "    '#app .container,#app .y-full,#app .y-full-control,#app .y-full-control-btn{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important;border:0!important}'+" +
                 "    '.tv-home,.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,.tv-home-list,.comPadding,#app,'+" +
@@ -1054,7 +1496,7 @@ public final class MainActivity extends Activity {
                 "    'video[id^=myvideo]{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important;border:0!important}'+" +
                 "    '#cmgPlayer,.CMGPlayer,#cmg_player,.cmg-player-wrap,.cmgplayer-wrap,.ysp-player,.yspPlayer,.tv-player-wrap,.tv-player-container,.player-main-wrap,.ysp-player-wrap,.ysp-player-box,.txp_container,.txp_video_container{width:100vw!important;height:100vh!important;margin:0!important;padding:0!important;position:absolute!important;left:0!important;top:0!important;background:#000!important;border:0!important}'+" +
                 "    'iframe{display:none!important}'+" +
-                "    'video,#h5player_player,video[id^=myvideo]{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;width:100vw!important;height:100vh!important;min-width:100vw!important;min-height:100vh!important;left:0!important;top:0!important;z-index:999999!important;object-fit:contain!important;background:#000!important;transform:translateZ(0)!important;backface-visibility:hidden!important}'+" +
+                "    'video,#h5player_player,video[id^=myvideo]{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;width:100vw!important;height:100vh!important;min-width:100vw!important;min-height:100vh!important;left:0!important;top:0!important;z-index:999999!important;object-fit:" + fit + "!important;background:#000!important;transform:translateZ(0)!important;backface-visibility:hidden!important}'+" +
                 "    'video::-webkit-media-controls,video::-webkit-media-controls-enclosure,video::-webkit-media-controls-start-playback-button{display:none!important;opacity:0!important;-webkit-appearance:none!important}'+" +
                 "    '.vjs-big-play-button,.vjs-poster,.vjs-control-bar,.vjs-text-track-display,.vjs-error-display,.vjs-loading-spinner,.vjs-modal-dialog,.xgplayer-controls,.dplayer-controller,.kk-player-control{display:none!important;opacity:0!important;visibility:hidden!important}'+" +
                 "    '#player,#player_container,.video_box,.video_flash,.video_left,#J_prismPlayer,#prismPlayer,.prism-player,#cmgPlayer,.CMGPlayer,.ysp-player,.tv-player-wrap,.player-main-wrap,.txp_container,.tv,.tv-main,.tv-main-con,.tv-main-con-l,.tv-main-con-l-vid,[id^=vodbox],.video-con,.video-js{overflow:visible!important;width:100vw!important;height:100vh!important}'+" +
@@ -1103,12 +1545,15 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * 自动全屏、自动播放，并在检测到视频首帧或广西台 WebGL 画布就绪后通知 CctvBridge 揭开加载遮罩。
+     * 自动全屏、优先有声直播（消除 1.2s 开局静音）、持续静音守护，
+     * 并在检测到健康视频首帧或广西台 WebGL 画布就绪后通知 CctvBridge 揭开加载遮罩。
      */
     private void injectAutoFullscreen(WebView view, int gen) {
+        String fit = getAspectCssValue();
         String js =
                 "(function(){" +
                 YSH_HELPERS_JS +
+                "  window.__cctvFitMode='" + fit + "';" +
                 "  var __gen=" + gen + ";" +
                 "  if(window.__cctvAutoFsTimer){clearTimeout(window.__cctvAutoFsTimer);window.__cctvAutoFsTimer=null;}" +
                 "  function notifyReady(vw,vh){" +
@@ -1166,11 +1611,13 @@ public final class MainActivity extends Activity {
                 "  var lastZScanTs=0;" +
                 "  function ForceFullscreen(){" +
                 "    var isYshPage=!!(window.__ysh&&window.__ysh.is());" +
+                "    var fitMode=window.__cctvFitMode||'contain';" +
                 "    if(isYshPage){window.__ysh.lockScroll();window.__ysh.fakeClickPlay();window.__ysh.forceVisibleDetach();}" +
                 "    var v=document.querySelector('video[id^=myvideo]')" +
                 "       || document.querySelector('.video-js video')" +
                 "       || document.querySelector('video.video-js')" +
                 "       || document.getElementById('h5player_player')" +
+                "       || document.getElementById('cctv-hls-player')" +
                 "       || document.querySelector('video');" +
                 "    try{" +
                 "      if(window.videojs&&v&&v.id){" +
@@ -1190,8 +1637,8 @@ public final class MainActivity extends Activity {
                 "      }" +
                 "      if(!v.paused&&v.videoWidth>0&&v.readyState>=2){" +
                 "        evaluateVideoReady(v);" +
-                "        if(v.muted&&!v.__cctvUnmutedOnce){" +
-                "          v.__cctvUnmutedOnce=true;" +
+                "        if(v.muted&&(v.__cctvUnmuteAttempts||0)<10){" +
+                "          v.__cctvUnmuteAttempts=(v.__cctvUnmuteAttempts||0)+1;" +
                 "          try{v.muted=false;v.volume=1;}catch(e){}" +
                 "          if(v.__cctvVjsPlayer){try{v.__cctvVjsPlayer.muted(false);}catch(e){}}" +
                 "        }" +
@@ -1201,23 +1648,29 @@ public final class MainActivity extends Activity {
                 "      try{" +
                 "        if(v.paused&&canAutoplay&&!v.__cctvAutoplayStarted){" +
                 "          v.__cctvAutoplayStarted=true;" +
-                "          v.muted=true;" +
+                "          try{v.muted=false;v.volume=1;}catch(e){}" +
+                "          if(v.__cctvVjsPlayer){try{v.__cctvVjsPlayer.muted(false);}catch(e){}}" +
                 "          var pp=v.__cctvVjsPlayer?v.__cctvVjsPlayer.play():v.play();" +
                 "          var p2=(pp&&pp.then)?pp:Promise.resolve();" +
-                "          p2.then(function(){" +
-                "            setTimeout(function(){" +
-                "              try{v.muted=false;}catch(e){}" +
-                "              if(v.__cctvVjsPlayer){try{v.__cctvVjsPlayer.muted(false);}catch(e){}}" +
-                "            },1200);" +
-                "            try{if(v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr=v.webkitRequestFullscreen();if(fr&&fr.catch)fr.catch(function(){});}}catch(e){}" +
-                "          }).catch(function(){" +
-                "            v.__cctvAutoplayStarted=false;" +
-                "            var b=document.querySelector('.vjs-big-play-button');" +
-                "            if(b){try{b.click();}catch(e2){}}" +
+                "          p2.catch(function(){" +
+                "            try{" +
+                "              v.muted=true;" +
+                "              var pm=v.__cctvVjsPlayer?v.__cctvVjsPlayer.play():v.play();" +
+                "              if(pm&&pm.then){" +
+                "                pm.then(function(){" +
+                "                  setTimeout(function(){" +
+                "                    try{v.muted=false;v.volume=1;}catch(e){}" +
+                "                    if(v.__cctvVjsPlayer){try{v.__cctvVjsPlayer.muted(false);}catch(e){}}" +
+                "                  },350);" +
+                "                }).catch(function(){" +
+                "                  v.__cctvAutoplayStarted=false;" +
+                "                  var b=document.querySelector('.vjs-big-play-button');if(b){try{b.click();}catch(e2){}}" +
+                "                });" +
+                "              }" +
+                "            }catch(e){v.__cctvAutoplayStarted=false;}" +
                 "          });" +
                 "        }" +
                 "      }catch(e){}" +
-                "      try{if(!v.paused&&v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr2=v.webkitRequestFullscreen();if(fr2&&fr2.catch)fr2.catch(function(){});}}catch(e){}" +
                 "      if(!isYshPage){" +
                 "        if((location.host||'').indexOf('kankanews')>=0){" +
                 "          try{" +
@@ -1248,7 +1701,7 @@ public final class MainActivity extends Activity {
                 "        v.style.minWidth='100%';" +
                 "        v.style.minHeight='100%';" +
                 "        v.style.zIndex='2147483647';" +
-                "        v.style.objectFit='contain';" +
+                "        v.style.setProperty('object-fit',fitMode,'important');" +
                 "        v.style.background='#000';" +
                 "      }" +
                 "    }" +
@@ -1270,14 +1723,15 @@ public final class MainActivity extends Activity {
                 "      dhcCanvas.style.setProperty('width','100vw','important');" +
                 "      dhcCanvas.style.setProperty('height','100vh','important');" +
                 "      dhcCanvas.style.setProperty('z-index','2147483647','important');" +
-                "      dhcCanvas.style.setProperty('object-fit','contain','important');" +
+                "      dhcCanvas.style.setProperty('object-fit',fitMode,'important');" +
                 "      dhcCanvas.style.setProperty('background','#000','important');" +
                 "      var fc=document.getElementById('flashContent');if(fc)fc.style.display='none';" +
                 "      var gxtvDecor=document.querySelectorAll('.Header,.Gxntv_nav,.Gxntv_footer,.Live_list,.Live_box .info,#player .control-bar,#player .prompter');" +
                 "      for(var gi=0;gi<gxtvDecor.length;gi++){gxtvDecor[gi].style.display='none';}" +
                 "      var ld=document.querySelector('#player .loading-layer');" +
-                "      if(dhcCanvas.width>0&&dhcCanvas.height>0&&(!ld||ld.className.indexOf('hidden')>=0)){" +
-                "        setTimeout(function(){notifyReady(1920,1080);},280);" +
+                "      if(dhcCanvas.width>0&&dhcCanvas.height>0&&(!ld||ld.className.indexOf('hidden')>=0)&&!window.__cctvDhcTimerScheduled){" +
+                "        window.__cctvDhcTimerScheduled=true;" +
+                "        setTimeout(function(){notifyReady(dhcCanvas.width||1280,dhcCanvas.height||720);},260);" +
                 "      }" +
                 "    }" +
                 "    var yshDetached=isYshPage&&!!document.querySelector('body > .video-js, body > .video-con, body > [id^=vodbox]');" +
@@ -1345,21 +1799,24 @@ public final class MainActivity extends Activity {
                 "  function loop(){" +
                 "    ForceFullscreen();" +
                 "    count++;" +
-                "    var nextDelay=(window.__cctvReadyNotified===__gen)?1000:300;" +
-                "    if(count<100){window.__cctvAutoFsTimer=setTimeout(loop,nextDelay);}else{window.__cctvAutoFsTimer=null;}" +
+                "    var ready=(window.__cctvReadyNotified===__gen);" +
+                "    var nextDelay=ready?(count>40?4000:1200):300;" +
+                "    if(count<180){window.__cctvAutoFsTimer=setTimeout(loop,nextDelay);}else{window.__cctvAutoFsTimer=null;}" +
                 "  }" +
                 "  window.__cctvAutoFsTimer=setTimeout(loop,300);" +
                 "})()";
         view.evaluateJavascript(js, null);
     }
 
-    private void injectHlsPlayer(String m3u8Url) {
+    private void injectHlsPlayer(String m3u8Url, int gen) {
         Log.i(TAG, "注入 hls.js 播放器, m3u8=" + m3u8Url);
         String safeUrl = m3u8Url.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "");
+        String fit = getAspectCssValue();
         String js =
                 "(function(){" +
                 "  if(window.__cctvHlsPlayer)return;" +
                 "  window.__cctvHlsPlayer=true;" +
+                "  var __gen=" + gen + ";" +
                 "  var m3u8Url='" + safeUrl + "';" +
                 "  if(!window.__cctvCodecFixed&&window.MediaSource&&MediaSource.prototype&&MediaSource.prototype.addSourceBuffer){" +
                 "    window.__cctvCodecFixed=true;" +
@@ -1381,123 +1838,197 @@ public final class MainActivity extends Activity {
                 "  try{if(typeof cntvPlayer!=='undefined'&&cntvPlayer){if(cntvPlayer.stop)cntvPlayer.stop();if(cntvPlayer.destroy)cntvPlayer.destroy();}}catch(e){}" +
                 "  var video=document.createElement('video');" +
                 "  video.id='cctv-hls-player';" +
-                "  video.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:999999;object-fit:contain;background:#000;';" +
+                "  video.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483647;object-fit:" + fit + ";background:#000;';" +
                 "  video.autoplay=true;" +
                 "  video.playsInline=true;" +
                 "  document.body.appendChild(video);" +
-                "  video.addEventListener('playing',function(){console.log('[CCTV-HLS] PLAYING');});" +
+                "  function onPlaying(){" +
+                "    console.log('[CCTV-HLS] PLAYING');" +
+                "    try{if(window.CctvBridge&&window.CctvBridge.onVideoReady){window.CctvBridge.onVideoReady(__gen,video.videoWidth||1280,video.videoHeight||720);}}catch(e){}" +
+                "  }" +
+                "  video.addEventListener('playing',onPlaying);" +
                 "  video.addEventListener('error',function(){console.log('[CCTV-HLS] VIDEO_ERR code='+(video.error?video.error.code:'unknown'));});" +
-                "  var script=document.createElement('script');" +
-                "  script.src='https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js';" +
-                "  script.onload=function(){" +
-                "    console.log('[CCTV-HLS] hls.js loaded');" +
+                "  function startWithHls(){" +
                 "    if(!window.Hls||!Hls.isSupported()){" +
-                "      console.log('[CCTV-HLS] MSE not supported, try native');" +
-                "      video.src=m3u8Url;video.play();return;" +
+                "      video.src=m3u8Url;video.play().catch(function(){});return;" +
                 "    }" +
                 "    var hls=new Hls({enableWorker:false,lowLatencyMode:true});" +
+                "    window.__cctvHlsInstance=hls;" +
                 "    hls.loadSource(m3u8Url);" +
                 "    hls.attachMedia(video);" +
-                "    hls.on(Hls.Events.MANIFEST_PARSED,function(){" +
-                "      console.log('[CCTV-HLS] MANIFEST_PARSED');" +
-                "      video.play();" +
-                "    });" +
-                "    hls.on(Hls.Events.ERROR,function(e,data){" +
-                "      if(data&&data.fatal)console.log('[CCTV-HLS] FATAL: '+data.type+' '+data.details);" +
-                "    });" +
-                "  };" +
-                "  script.onerror=function(){" +
-                "    console.log('[CCTV-HLS] jsdelivr failed, try unpkg');" +
-                "    var s2=document.createElement('script');" +
-                "    s2.src='https://unpkg.com/hls.js@1.5.15/dist/hls.min.js';" +
-                "    s2.onload=script.onload;" +
-                "    s2.onerror=function(){" +
-                "      console.log('[CCTV-HLS] unpkg also failed, try native');" +
-                "      video.src=m3u8Url;video.play();" +
-                "    };" +
-                "    document.head.appendChild(s2);" +
-                "  };" +
-                "  document.head.appendChild(script);" +
+                "    hls.on(Hls.Events.MANIFEST_PARSED,function(){video.play().catch(function(){});});" +
+                "    hls.on(Hls.Events.ERROR,function(e,data){if(data&&data.fatal)console.log('[CCTV-HLS] FATAL: '+data.type+' '+data.details);});" +
+                "  }" +
+                "  if(window.Hls){startWithHls();return;}" +
+                "  var cdns=['https://s4.zstatic.net/ajax/libs/hls.js/1.5.15/hls.min.js','https://cdn.bootcdn.net/ajax/libs/hls.js/1.5.15/hls.min.js'];" +
+                "  var ci=0;" +
+                "  function tryNextCdn(){" +
+                "    if(ci>=cdns.length){video.src=m3u8Url;video.play().catch(function(){});return;}" +
+                "    var s=document.createElement('script');" +
+                "    s.src=cdns[ci++];" +
+                "    s.onload=startWithHls;" +
+                "    s.onerror=tryNextCdn;" +
+                "    (document.head||document.documentElement).appendChild(s);" +
+                "  }" +
+                "  tryNextCdn();" +
                 "})()";
         webView.evaluateJavascript(js, null);
     }
 
-    private void switchRelativeChannel(int delta) {
+    // ==================== 极速防抖换台与频道加载 ====================
+
+    private int getRelativeChannelIndex(int delta) {
         if (sortedChannelIndices == null || sortedChannelIndices.isEmpty()) {
-            loadChannel(channelIndex + delta);
-            return;
+            return normalizeChannelIndex(channelIndex + delta);
         }
         int curPos = sortedChannelIndices.indexOf(channelIndex);
         if (curPos < 0) curPos = 0;
         int count = sortedChannelIndices.size();
         int nextPos = ((curPos + delta) % count + count) % count;
-        loadChannel(sortedChannelIndices.get(nextPos));
+        return sortedChannelIndices.get(nextPos);
+    }
+
+    /**
+     * 连按上下键 / 上下滑动防抖换台：
+     * 0ms 立刻刷新遮罩台号与台名（视觉瞬间响应），360ms 无后续连按后再真正发起网页请求，
+     * 且保持 previousChannelIndex 始终指向真正看过的上一台，不被中间路过的频道污染。
+     */
+    private void switchRelativeChannelDebounced(int delta) {
+        int nextIdx = getRelativeChannelIndex(delta);
+        if (pendingZapRunnable != null) {
+            handler.removeCallbacks(pendingZapRunnable);
+            pendingZapRunnable = null;
+        }
+        clearNumberInput();
+        hideQuickControlBar();
+        if (channelListVisible) hideChannelList();
+
+        channelIndex = nextIdx;
+        Channel previewCh = ChannelCatalog.CHANNELS.get(nextIdx);
+        int displayNum = getDisplayNumberForIndex(nextIdx);
+
+        // 取消正在进行的旧任务与旧提示
+        channelHintBox.animate().cancel();
+        channelHintBox.setVisibility(View.GONE);
+        showLoadingOverlay(previewCh, displayNum, "正在切换至 " + previewCh.name + "...");
+
+        final int targetIdx = nextIdx;
+        pendingZapRunnable = () -> {
+            pendingZapRunnable = null;
+            if (!isDestroyed) {
+                commitLoadChannel(targetIdx, false, null);
+            }
+        };
+        handler.postDelayed(pendingZapRunnable, CHANNEL_ZAP_DEBOUNCE_MS);
+    }
+
+    private void switchRelativeChannelImmediate(int delta) {
+        int nextIdx = getRelativeChannelIndex(delta);
+        commitLoadChannel(nextIdx, false, null);
     }
 
     private void reloadCurrentChannel() {
-        showStatusToast("正在刷新当前频道...");
-        loadChannel(channelIndex);
+        commitLoadChannel(channelIndex, true, "正在刷新官方直播信号...");
     }
 
     private void switchToPreviousChannel() {
         if (previousChannelIndex >= 0 && previousChannelIndex != channelIndex) {
-            loadChannel(previousChannelIndex);
+            commitLoadChannel(previousChannelIndex, false, null);
         } else {
             showStatusToast("暂无上一观看频道");
         }
     }
 
-    private void loadChannel(int requestedIndex) {
+    private void cancelScheduledRunnables() {
         handler.removeCallbacksAndMessages(null);
-        progressHint.setVisibility(View.GONE);
-        channelHintBox.setVisibility(View.GONE);
-        if (channelListVisible) hideChannelList();
-        clearNumberInput();
-
-        int count = ChannelCatalog.CHANNELS.size();
-        int nextIndex = ((requestedIndex % count) + count) % count;
-        if (loadGeneration > 0 && nextIndex != channelIndex) {
-            previousChannelIndex = channelIndex;
-        }
-        channelIndex = nextIndex;
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .edit()
-                .putInt(KEY_LAST_CHANNEL_INDEX, channelIndex)
-                .apply();
-
-        loadGeneration++;
-        committedGeneration = 0;
-        mainFrameErrorGen = 0;
+        loadingFallbackRunnable = null;
         netErrorRetryRunnable = null;
-        capturedM3u8Url = null;
-        hlsPlayerInjected = false;
-        autoReloadCount = 0;
-        redirectRetryCount = 0;
-        exitCustomFullscreen();
+        pendingZapRunnable = null;
+        exoBufferWatchdogRunnable = null;
+        exoRecoveryRunnable = null;
+        drawerOkLongPressRunnable = null;
+        numberInputTimeoutRunnable = null;
+    }
 
-        Channel channel = ChannelCatalog.CHANNELS.get(channelIndex);
-        expectedOfficialUrl = channel.officialUrl;
-
-        final boolean useDesktop = needsDesktopUA(channel.officialUrl);
-        currentUseExoOnM3u8 = needsExoPlayerOnM3u8(channel.officialUrl);
-        releaseExoPlayer();
-
-        // 立刻升起原生 TV 换台遮罩，彻底遮挡加载过渡与网页原始状态
-        showLoadingOverlay(channel, getDisplayNumberForIndex(channelIndex));
-
+    private void cleanupWebViewBeforeSwitch() {
+        if (webView == null) return;
         try {
             webView.evaluateJavascript(
-                    "(function(){if(window.__cctvAutoFsTimer){clearTimeout(window.__cctvAutoFsTimer);window.__cctvAutoFsTimer=null;}" +
-                    "if(window.__cctvFlTimer){clearTimeout(window.__cctvFlTimer);window.__cctvFlTimer=null;}" +
-                    "var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;vs[i].removeAttribute('src');vs[i].load();}catch(e){}}})()",
+                    "(function(){" +
+                    "  if(window.__cctvAutoFsTimer){clearTimeout(window.__cctvAutoFsTimer);window.__cctvAutoFsTimer=null;}" +
+                    "  if(window.__cctvFlTimer){clearTimeout(window.__cctvFlTimer);window.__cctvFlTimer=null;}" +
+                    "  try{if(window.__cctvHlsInstance){window.__cctvHlsInstance.destroy();window.__cctvHlsInstance=null;}}catch(e){}" +
+                    "  var vs=document.querySelectorAll('video');" +
+                    "  for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;vs[i].removeAttribute('src');vs[i].load();}catch(e){}}" +
+                    "  var cvs=document.querySelectorAll('#dhc-canvas canvas');" +
+                    "  for(var j=0;j<cvs.length;j++){try{var gl=cvs[j].getContext('webgl')||cvs[j].getContext('experimental-webgl');if(gl){var ext=gl.getExtension('WEBGL_lose_context');if(ext)ext.loseContext();}}catch(e){}}" +
+                    "})()",
                     null);
             webView.stopLoading();
+            channelSwitchCount++;
+            if (channelSwitchCount % 16 == 0) {
+                webView.clearCache(false);
+            }
             webView.setVisibility(View.VISIBLE);
             webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             webView.requestLayout();
             webView.invalidate();
         } catch (Throwable ignored) {
         }
+    }
+
+    private void commitLoadChannel(int requestedIndex, boolean isManualRefresh, String customStatus) {
+        cancelScheduledRunnables();
+        cancelPendingChecks();
+
+        // 彻底取消并隐藏所有浮层动画，杜绝旧动画 withEndAction 竞态
+        progressHint.animate().cancel();
+        progressHint.setVisibility(View.GONE);
+        progressHint.setAlpha(1f);
+        channelHintBox.animate().cancel();
+        channelHintBox.setVisibility(View.GONE);
+        channelHintBox.setAlpha(1f);
+        if (channelListVisible) hideChannelList();
+        if (controlBarVisible) hideQuickControlBar();
+        clearNumberInput();
+
+        int nextIndex = normalizeChannelIndex(requestedIndex);
+        if (lastCommittedChannelIndex >= 0 && nextIndex != lastCommittedChannelIndex) {
+            previousChannelIndex = lastCommittedChannelIndex;
+        }
+        channelIndex = nextIndex;
+        lastCommittedChannelIndex = nextIndex;
+        lastKnownQualityLabel = "高清直播";
+
+        Channel channel = ChannelCatalog.CHANNELS.get(channelIndex);
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_LAST_CHANNEL_INDEX, channelIndex)
+                .putString(KEY_LAST_CHANNEL_URL, channel.officialUrl)
+                .apply();
+
+        loadGeneration++;
+        committedGeneration = 0;
+        mainFrameErrorGen = 0;
+        capturedM3u8Url = null;
+        hlsPlayerInjected = false;
+        autoReloadCount = 0;
+        exoRecoveryCount = 0;
+        redirectRetryCount = 0;
+        exitCustomFullscreen();
+
+        expectedOfficialUrl = channel.officialUrl;
+        final boolean useDesktop = needsDesktopUA(channel.officialUrl);
+        currentUseExoOnM3u8 = needsExoPlayerOnM3u8(channel.officialUrl);
+        releaseExoPlayer();
+
+        String statusMsg = customStatus != null
+                ? customStatus
+                : (isManualRefresh ? "正在刷新官方直播信号..." : "正在连接官方直播信号...");
+        showLoadingOverlay(channel, getDisplayNumberForIndex(channelIndex), statusMsg);
+        scheduleLoadingOverlayFallback(loadGeneration);
+
+        cleanupWebViewBeforeSwitch();
 
         Log.i(TAG, "loadChannel[" + channelIndex + "] " + channel.name
                 + " | UA=" + (useDesktop ? "DESKTOP" : "MOBILE") + " | url=" + channel.officialUrl);
@@ -1542,9 +2073,8 @@ public final class MainActivity extends Activity {
             String host = new URI(url).getHost();
             if (host == null) return url.contains("m.yangshipin");
             String lc = host.toLowerCase(Locale.ROOT);
-            if (lc.equals("m.yangshipin.cn") || lc.endsWith(".m.yangshipin.cn")) return true;
-            if (lc.equals("ydh5.yangshipin.cn") || lc.endsWith(".ydh5.yangshipin.cn")) return true;
-            return false;
+            return lc.equals("m.yangshipin.cn") || lc.endsWith(".m.yangshipin.cn")
+                    || lc.equals("ydh5.yangshipin.cn") || lc.endsWith(".ydh5.yangshipin.cn");
         } catch (Exception e) {
             return url.contains("m.yangshipin");
         }
@@ -1559,9 +2089,11 @@ public final class MainActivity extends Activity {
         channelHintSub.setText(subtitle != null && !subtitle.isEmpty() ? subtitle : "高清直播");
         channelHintBox.setAlpha(0f);
         channelHintBox.setVisibility(View.VISIBLE);
-        channelHintBox.animate().alpha(1f).setDuration(200L).start();
+        channelHintBox.animate().alpha(1f).setDuration(180L).start();
         handler.postDelayed(hideChannelHint, CHANNEL_HINT_DURATION_MS);
     }
+
+    // ==================== 白屏/异常诊断与自动重试 ====================
 
     private void cancelPendingChecks() {
         synchronized (pendingChecks) {
@@ -1636,35 +2168,19 @@ public final class MainActivity extends Activity {
             netErrorRetryRunnable = null;
         }
 
-        // 即使先前已揭幕（如播放中途绿屏/黑屏诊断触发重载），也重新升起遮罩避免暴露原始白屏/黑屏重载
         Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
-        loadingOverlay.animate().cancel();
-        loadingOverlay.setAlpha(1f);
-        loadingOverlay.setVisibility(View.VISIBLE);
-        loadingOverlayVisible = true;
-        loadingChannelBadge.setText(String.format(Locale.ROOT, "CH %02d", getDisplayNumberForIndex(channelIndex)));
-        loadingChannelName.setText(ch.name);
+        showLoadingOverlay(ch, getDisplayNumberForIndex(channelIndex), statusMessage);
         currentLoadingProgress = 24;
         loadingProgressBar.setProgress(currentLoadingProgress);
-        loadingSpinner.setVisibility(View.VISIBLE);
-        loadingStatusText.setText(statusMessage);
 
-        try {
-            webView.evaluateJavascript(
-                    "(function(){if(window.__cctvAutoFsTimer){clearTimeout(window.__cctvAutoFsTimer);window.__cctvAutoFsTimer=null;}" +
-                    "if(window.__cctvFlTimer){clearTimeout(window.__cctvFlTimer);window.__cctvFlTimer=null;}" +
-                    "var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;vs[i].removeAttribute('src');vs[i].load();}catch(e){}}})()",
-                    null);
-            webView.stopLoading();
-            if (autoReloadCount >= 2) {
-                webView.clearCache(false);
-            }
-            if (needsDesktopUA(target)) {
-                loadDesktopPageWithHeaders(target);
-            } else {
-                webView.loadUrl(target);
-            }
-        } catch (Throwable ignored) {
+        cleanupWebViewBeforeSwitch();
+        if (autoReloadCount >= 2) {
+            try { webView.clearCache(false); } catch (Throwable ignored) {}
+        }
+        if (needsDesktopUA(target)) {
+            loadDesktopPageWithHeaders(target);
+        } else {
+            webView.loadUrl(target);
         }
         scheduleWhiteScreenCheck();
         scheduleLoadingOverlayFallback(gen);
@@ -1696,12 +2212,14 @@ public final class MainActivity extends Activity {
             }
         }
 
+        final boolean checkGreen = loadingOverlayVisible;
         String js =
                 "(function(){" +
                 "  var v=document.querySelector('video[id^=myvideo]')" +
                 "     || document.querySelector('.video-js video')" +
                 "     || document.querySelector('video.video-js')" +
                 "     || document.getElementById('h5player_player')" +
+                "     || document.getElementById('cctv-hls-player')" +
                 "     || document.querySelector('video');" +
                 "  var m3u8=window.__cctvM3u8Url||'';" +
                 "  if(v){" +
@@ -1710,27 +2228,11 @@ public final class MainActivity extends Activity {
                 "    var diag='x='+Math.round(r.left)+' y='+Math.round(r.top)+' w='+Math.round(r.width)+' h='+Math.round(r.height)+" +
                 "             ' display='+cs.display+' visibility='+cs.visibility+' opacity='+cs.opacity+" +
                 "             ' zIndex='+cs.zIndex+' objectFit='+cs.objectFit+' muted='+v.muted+' paused='+v.paused+" +
-                "             ' vw='+v.videoWidth+' vh='+v.videoHeight+" +
-                "             ' id='+(v.id||'');" +
+                "             ' vw='+v.videoWidth+' vh='+v.videoHeight+' id='+(v.id||'');" +
                 "    var st=v.paused?'PAUSED':((v.videoWidth===0||v.videoHeight===0)?'BLACK_SCREEN':'PLAYING');" +
-                "    if(st==='PLAYING'&&v.readyState>=2&&v.currentTime>0.1){" +
-                "      try{" +
-                "        var c=document.createElement('canvas');c.width=16;c.height=16;" +
-                "        var ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(v,0,0,16,16);" +
-                "        var img=ctx.getImageData(0,0,16,16).data;" +
-                "        var pts=[[4,6],[12,6],[4,10],[12,10],[6,13],[10,13]];" +
-                "        var allG=true,minR=255,maxR=0,minG=255,maxG=0,minB=255,maxB=0;" +
-                "        for(var pi=0;pi<pts.length;pi++){" +
-                "          var o=(pts[pi][1]*16+pts[pi][0])*4;" +
-                "          var r=img[o],g=img[o+1],b=img[o+2],a=img[o+3];" +
-                "          if(!(r<=18&&g>=110&&g<=165&&b<=18&&a>=240))allG=false;" +
-                "          if(r<minR)minR=r;if(r>maxR)maxR=r;" +
-                "          if(g<minG)minG=g;if(g>maxG)maxG=g;" +
-                "          if(b<minB)minB=b;if(b>maxB)maxB=b;" +
-                "        }" +
-                "        if(allG&&(maxR-minR<=6)&&(maxG-minG<=6)&&(maxB-minB<=6))st='GREEN_SCREEN';" +
-                "      }catch(e){}" +
-                "    }" +
+                (checkGreen
+                        ? "    if(st==='PLAYING'&&window.__cctvCheckFrameHealth&&window.__cctvCheckFrameHealth(v)==='GREEN')st='GREEN_SCREEN';"
+                        : "") +
                 "    return 'OK:'+st+' src='+(v.src||v.currentSrc||'none').substring(0,60)+'|M3U8='+m3u8+'|'+diag;" +
                 "  }" +
                 "  var dhc=document.querySelector('#dhc-canvas canvas');" +
@@ -1739,17 +2241,9 @@ public final class MainActivity extends Activity {
                 "    return 'OK:PLAYING src=dhc-webgl-canvas|M3U8='+m3u8+'|w='+Math.round(cr.width)+' h='+Math.round(cr.height)+' cw='+dhc.width+' ch='+dhc.height;" +
                 "  }" +
                 "  var txt=(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').trim();" +
-                "  var info=[];" +
-                "  info.push('M3U8='+m3u8);" +
-                "  info.push('已等='+" + (elapsedMs / 1000) + ");" +
-                "  info.push('URL='+location.href);" +
-                "  info.push('TITLE='+document.title);" +
-                "  info.push('RS='+document.readyState);" +
-                "  info.push('videos='+document.getElementsByTagName('video').length);" +
-                "  info.push('scripts='+document.getElementsByTagName('script').length);" +
-                "  info.push('WASM='+(typeof WebAssembly==='object'?'YES:'+(typeof WebAssembly):'NO')+' Worker='+(typeof Worker==='function'?'YES':'NO'));" +
-                "  info.push('HLSP2P='+(typeof HLSP2P)+' createLivePlayer='+(typeof createLivePlayer));" +
-                "  info.push('BODY='+txt.substring(0,120));" +
+                "  var info=['M3U8='+m3u8,'已等='+" + (elapsedMs / 1000) + ",'URL='+location.href,'TITLE='+document.title," +
+                "            'RS='+document.readyState,'videos='+document.getElementsByTagName('video').length," +
+                "            'BODY='+txt.substring(0,120)];" +
                 "  return 'NO_VIDEO|'+info.join('\\n');" +
                 "})()";
 
@@ -1784,11 +2278,11 @@ public final class MainActivity extends Activity {
                     triggerChannelAutoRetry(gen, "页面渲染空白，正在自动重载...");
                 } else if (elapsedMs >= 10000L && canFallbackHls) {
                     hlsPlayerInjected = true;
-                    injectHlsPlayer(capturedM3u8Url);
+                    injectHlsPlayer(capturedM3u8Url, gen);
                 } else if (elapsedMs >= 10000L && !canFallbackHls && autoReloadCount < MAX_AUTO_RELOAD) {
                     triggerChannelAutoRetry(gen, "未检测到视频画面，正在自动重试...");
                 }
-            } else if (state.contains("GREEN_SCREEN")) {
+            } else if (state.contains("GREEN_SCREEN") && loadingOverlayVisible) {
                 Log.w(TAG, "=== 绿屏诊断(" + elapsedMs + "ms) ===\n" + state);
                 if (autoReloadCount < MAX_AUTO_RELOAD) {
                     triggerChannelAutoRetry(gen, "正在优化视频解码...");
@@ -1797,7 +2291,7 @@ public final class MainActivity extends Activity {
                 Log.w(TAG, "=== 有声音无画面(" + elapsedMs + "ms) ===\n" + state);
                 if (elapsedMs >= 10000L && canFallbackHls) {
                     hlsPlayerInjected = true;
-                    injectHlsPlayer(capturedM3u8Url);
+                    injectHlsPlayer(capturedM3u8Url, gen);
                 } else if (elapsedMs >= 10000L && autoReloadCount < MAX_AUTO_RELOAD) {
                     triggerChannelAutoRetry(gen, "画面缓冲超时，正在切换线路重连...");
                 }
@@ -1805,32 +2299,19 @@ public final class MainActivity extends Activity {
                 Log.i(TAG, "=== 视频暂停重试(" + elapsedMs + "ms) === " + state);
                 if (elapsedMs >= 10000L && canFallbackHls) {
                     hlsPlayerInjected = true;
-                    injectHlsPlayer(capturedM3u8Url);
+                    injectHlsPlayer(capturedM3u8Url, gen);
                 } else if (elapsedMs >= 10000L && autoReloadCount < MAX_AUTO_RELOAD
                         && (loadingOverlayVisible || state.contains("src=none") || state.contains("vw=0"))) {
                     triggerChannelAutoRetry(gen, "播放启动超时，正在自动重连...");
                 } else {
                     webView.evaluateJavascript(
                             "(function(){" +
-                            "  var v=document.querySelector('video[id^=myvideo]')" +
-                            "     || document.querySelector('.video-js video')" +
-                            "     || document.querySelector('video.video-js')" +
-                            "     || document.getElementById('h5player_player')" +
-                            "     || document.querySelector('video');" +
-                            "  if(!v)return 'no_video';" +
-                            "  var decor=document.querySelectorAll('.vjs-poster,.vjs-big-play-button,.vjs-control-bar,.vjs-loading-spinner,.vjs-error-display,.vjs-modal-dialog');" +
-                            "  for(var i=0;i<decor.length;i++){decor[i].style.display='none';decor[i].style.visibility='hidden';decor[i].style.opacity='0';}" +
-                            "  if(!(v.currentSrc||v.src))return 'no_src_yet';" +
-                            "  var pp=null;if(window.videojs&&v.id){try{pp=window.videojs.getPlayer(v.id);}catch(e){pp=null;}}" +
-                            "  v.muted=true;" +
-                            "  var p2=pp?pp.play():v.play();if(!(p2&&p2.then))p2=Promise.resolve();" +
-                            "  p2.then(function(){" +
-                            "    setTimeout(function(){try{v.muted=false;}catch(e){}if(pp){try{pp.muted(false);}catch(e2){}}},1200);" +
-                            "    try{if(v.webkitRequestFullscreen&&!v.__cctvFsRequested){v.__cctvFsRequested=true;var fr=v.webkitRequestFullscreen();if(fr&&fr.catch)fr.catch(function(){});}}catch(e){}" +
-                            "  }).catch(function(){" +
-                            "    var b=document.querySelector('.vjs-big-play-button');if(b){try{b.click();}catch(e2){}}" +
-                            "  });" +
-                            "  return 'attempted_paused_retry';" +
+                            "  var v=document.querySelector('video[id^=myvideo]')||document.querySelector('.video-js video')||document.getElementById('h5player_player')||document.querySelector('video');" +
+                            "  if(!v||!(v.currentSrc||v.src))return;" +
+                            "  var pp=null;if(window.videojs&&v.id){try{pp=window.videojs.getPlayer(v.id);}catch(e){}}" +
+                            "  try{v.muted=false;v.volume=1;}catch(e){}" +
+                            "  var p2=pp?pp.play():v.play();" +
+                            "  if(p2&&p2.catch){p2.catch(function(){try{v.muted=true;var pm=pp?pp.play():v.play();if(pm&&pm.then){pm.then(function(){setTimeout(function(){try{v.muted=false;v.volume=1;}catch(e){}if(pp){try{pp.muted(false);}catch(e2){}}},350);}).catch(function(){});}}catch(e){}});}" +
                             "})()",
                             null);
                 }
@@ -1842,6 +2323,8 @@ public final class MainActivity extends Activity {
             }
         });
     }
+
+    // ==================== 触摸与遥控器统一交互引擎 ====================
 
     private static boolean isTouchInsideView(View view, MotionEvent ev) {
         if (view == null || view.getVisibility() != View.VISIBLE) return false;
@@ -1862,122 +2345,314 @@ public final class MainActivity extends Activity {
             }
             return true;
         }
+        if (loadingActionBarVisible && isTouchInsideView(loadingActionBar, ev)) {
+            return super.dispatchTouchEvent(ev);
+        }
+        if (controlBarVisible && isTouchInsideView(quickControlContainer, ev)) {
+            resetControlBarAutoHide();
+            return super.dispatchTouchEvent(ev);
+        }
         if (gestureDetector.onTouchEvent(ev)) {
             return true;
         }
         return super.dispatchTouchEvent(ev);
     }
 
+    private static int mapDigitKeyCode(int code) {
+        if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
+            return code - KeyEvent.KEYCODE_0;
+        }
+        if (code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_9) {
+            return code - KeyEvent.KEYCODE_NUMPAD_0;
+        }
+        return -1;
+    }
+
+    private static boolean isConfirmKey(int code) {
+        return code == KeyEvent.KEYCODE_DPAD_CENTER
+                || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+    }
+
+    private static boolean isHandledRemoteKey(int code) {
+        return mapDigitKeyCode(code) >= 0
+                || isConfirmKey(code)
+                || code == KeyEvent.KEYCODE_BACK
+                || code == KeyEvent.KEYCODE_DPAD_LEFT
+                || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                || code == KeyEvent.KEYCODE_DPAD_UP
+                || code == KeyEvent.KEYCODE_DPAD_DOWN
+                || code == KeyEvent.KEYCODE_CHANNEL_UP
+                || code == KeyEvent.KEYCODE_CHANNEL_DOWN
+                || code == KeyEvent.KEYCODE_PAGE_UP
+                || code == KeyEvent.KEYCODE_PAGE_DOWN
+                || code == KeyEvent.KEYCODE_MENU
+                || code == KeyEvent.KEYCODE_INFO
+                || code == KeyEvent.KEYCODE_BOOKMARK
+                || code == KeyEvent.KEYCODE_STAR
+                || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                || code == KeyEvent.KEYCODE_F5
+                || code == KeyEvent.KEYCODE_REFRESH;
+    }
+
+    private void cancelDrawerOkLongPress() {
+        if (drawerOkLongPressRunnable != null) {
+            handler.removeCallbacks(drawerOkLongPressRunnable);
+            drawerOkLongPressRunnable = null;
+        }
+    }
+
+    private void moveDrawerSelection(int delta) {
+        int n = visibleDrawerIndices.size();
+        if (n <= 0) return;
+        selectedListIndex = ((selectedListIndex + delta) % n + n) % n;
+        updateListHighlight(true);
+        resetDrawerAutoHide();
+    }
+
+    private void handlePlayPauseToggle() {
+        if (exoPlayerActive && exoPlayer != null) {
+            if (exoPlayer.isPlaying()) {
+                exoPlayer.pause();
+                showStatusToast("已暂停播放");
+            } else {
+                exoPlayer.seekToDefaultPosition();
+                exoPlayer.play();
+                showStatusToast("已恢复直播");
+            }
+        } else if (webView != null && !isDestroyed) {
+            webView.evaluateJavascript(
+                    "(function(){var v=document.querySelector('video');if(!v)return;if(v.paused){v.play().catch(function(){});}else{v.pause();}})()",
+                    null);
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            int code = event.getKeyCode();
-            // 数字键 0-9：智能数字直跳
-            if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
-                handleNumberInput(code - KeyEvent.KEYCODE_0);
-                return true;
-            }
-            // OK / Enter：数字输入中立即跳转；列表可见时选中；否则打开频道列表
-            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
-                if (pendingNumber.length() > 0) {
-                    confirmPendingNumberImmediately();
-                    return true;
-                }
-                if (channelListVisible) {
+        int code = event.getKeyCode();
+        if (!isHandledRemoteKey(code)) {
+            return super.dispatchKeyEvent(event);
+        }
+
+        int action = event.getAction();
+        // 统一消费 ACTION_UP，避免松手按键透传给底层 WebView 或系统触发二次行为
+        if (action == KeyEvent.ACTION_UP) {
+            if (channelListVisible && isConfirmKey(code)) {
+                cancelDrawerOkLongPress();
+                boolean shouldSelect = drawerOkDownSeen && !drawerOkLongPressed;
+                drawerOkDownSeen = false;
+                drawerOkLongPressed = false;
+                if (shouldSelect) {
                     selectChannelFromList();
-                } else {
-                    showChannelList();
+                }
+            }
+            return true;
+        }
+        if (action != KeyEvent.ACTION_DOWN) {
+            return true;
+        }
+
+        int repeat = event.getRepeatCount();
+
+        // 1. 数字键 0-9（含 NUMPAD）：智能数字直跳
+        int digit = mapDigitKeyCode(code);
+        if (digit >= 0) {
+            if (repeat == 0) {
+                if (channelListVisible) hideChannelList();
+                if (controlBarVisible) hideQuickControlBar();
+                handleNumberInput(digit);
+            }
+            return true;
+        }
+
+        // 2. OK / Enter 键
+        if (isConfirmKey(code)) {
+            if (pendingNumber.length() > 0) {
+                if (repeat == 0) confirmPendingNumberImmediately();
+                return true;
+            }
+            if (channelListVisible) {
+                if (repeat == 0) {
+                    drawerOkDownSeen = true;
+                    drawerOkLongPressed = false;
+                    cancelDrawerOkLongPress();
+                    drawerOkLongPressRunnable = () -> {
+                        drawerOkLongPressRunnable = null;
+                        if (channelListVisible && selectedListIndex >= 0
+                                && selectedListIndex < visibleDrawerIndices.size()) {
+                            drawerOkLongPressed = true;
+                            toggleFavoriteForIndex(visibleDrawerIndices.get(selectedListIndex));
+                            resetDrawerAutoHide();
+                        }
+                    };
+                    handler.postDelayed(drawerOkLongPressRunnable, 480L);
                 }
                 return true;
             }
-            // 返回键：依次关闭列表 -> 取消数字输入 -> 退出全屏 -> 二次确认防误退
-            if (code == KeyEvent.KEYCODE_BACK) {
-                if (channelListVisible) {
-                    hideChannelList();
-                    return true;
-                }
-                if (pendingNumber.length() > 0) {
-                    clearNumberInput();
-                    return true;
-                }
-                if (customFullscreenView != null) {
-                    exitCustomFullscreen();
-                    return true;
-                }
-                long now = SystemClock.uptimeMillis();
-                if (now - lastBackPressTimeMs <= DOUBLE_BACK_EXIT_MS) {
-                    finish();
-                } else {
-                    lastBackPressTimeMs = now;
-                    showStatusToast("再按一次返回键退出应用");
+            if (repeat > 0) return true;
+            if (controlBarVisible) {
+                if (selectedControlIndex >= 0 && selectedControlIndex < controlButtons.length) {
+                    controlButtons[selectedControlIndex].performClick();
                 }
                 return true;
             }
-            // 左键：列表可见时切换上一个分类；正常观看时一键回看上一个频道
-            if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
-                if (channelListVisible) {
+            if (loadingActionBarVisible) {
+                if (selectedLoadingActionIndex >= 0 && selectedLoadingActionIndex < loadingActionButtons.length) {
+                    loadingActionButtons[selectedLoadingActionIndex].performClick();
+                }
+                return true;
+            }
+            showChannelList();
+            return true;
+        }
+
+        // 3. 返回键：依次收起控制栏 -> 抽屉 -> 取消数字输入 -> 退出网页全屏 -> 双击防误退
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (repeat > 0) return true;
+            if (controlBarVisible) {
+                hideQuickControlBar();
+                return true;
+            }
+            if (channelListVisible) {
+                hideChannelList();
+                return true;
+            }
+            if (pendingNumber.length() > 0) {
+                clearNumberInput();
+                return true;
+            }
+            if (customFullscreenView != null) {
+                exitCustomFullscreen();
+                return true;
+            }
+            long now = SystemClock.uptimeMillis();
+            if (now - lastBackPressTimeMs <= DOUBLE_BACK_EXIT_MS) {
+                finish();
+            } else {
+                lastBackPressTimeMs = now;
+                showStatusToast("再按一次返回键退出应用");
+            }
+            return true;
+        }
+
+        // 4. 左键
+        if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+            if (channelListVisible) {
+                if (repeat == 0) {
                     switchDrawerCategory(-1);
                     resetDrawerAutoHide();
-                } else {
-                    switchToPreviousChannel();
                 }
-                return true;
+            } else if (controlBarVisible) {
+                controlBarKeyboardNav = true;
+                selectedControlIndex = (selectedControlIndex - 1 + controlButtons.length) % controlButtons.length;
+                updateControlBarHighlight();
+                resetControlBarAutoHide();
+            } else if (loadingActionBarVisible) {
+                moveLoadingActionSelection(-1);
+            } else if (repeat == 0) {
+                switchToPreviousChannel();
             }
-            // 右键：列表可见时切换下一个分类；列表关闭时一键刷新当前频道
-            if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                if (channelListVisible) {
+            return true;
+        }
+
+        // 5. 右键
+        if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (channelListVisible) {
+                if (repeat == 0) {
                     switchDrawerCategory(1);
                     resetDrawerAutoHide();
-                    return true;
-                } else {
-                    reloadCurrentChannel();
-                    return true;
                 }
+            } else if (controlBarVisible) {
+                controlBarKeyboardNav = true;
+                selectedControlIndex = (selectedControlIndex + 1) % controlButtons.length;
+                updateControlBarHighlight();
+                resetControlBarAutoHide();
+            } else if (loadingActionBarVisible) {
+                moveLoadingActionSelection(1);
+            } else if (repeat == 0) {
+                reloadCurrentChannel();
             }
-            // 上键 / 频道- / PageUp：列表循环上移，否则上一台
-            if (code == KeyEvent.KEYCODE_DPAD_UP
-                    || code == KeyEvent.KEYCODE_CHANNEL_DOWN
-                    || code == KeyEvent.KEYCODE_PAGE_UP) {
-                if (channelListVisible) {
-                    int n = visibleDrawerIndices.size();
-                    if (n > 0) {
-                        selectedListIndex = (selectedListIndex - 1 + n) % n;
-                        updateListHighlight();
-                        resetDrawerAutoHide();
-                    }
-                } else {
-                    switchRelativeChannel(-1);
-                }
-                return true;
-            }
-            // 下键 / 频道+ / PageDown：列表循环下移，否则下一台
-            if (code == KeyEvent.KEYCODE_DPAD_DOWN
-                    || code == KeyEvent.KEYCODE_CHANNEL_UP
-                    || code == KeyEvent.KEYCODE_PAGE_DOWN) {
-                if (channelListVisible) {
-                    int n = visibleDrawerIndices.size();
-                    if (n > 0) {
-                        selectedListIndex = (selectedListIndex + 1) % n;
-                        updateListHighlight();
-                        resetDrawerAutoHide();
-                    }
-                } else {
-                    switchRelativeChannel(1);
-                }
-                return true;
-            }
-            // 菜单键：切换频道列表
-            if (code == KeyEvent.KEYCODE_MENU) {
-                if (channelListVisible) {
-                    hideChannelList();
-                } else {
-                    showChannelList();
-                }
-                return true;
-            }
+            return true;
         }
-        return super.dispatchKeyEvent(event);
+
+        // 6. 上键 / 频道- / PageUp
+        if (code == KeyEvent.KEYCODE_DPAD_UP
+                || code == KeyEvent.KEYCODE_CHANNEL_DOWN
+                || code == KeyEvent.KEYCODE_PAGE_UP) {
+            if (pendingNumber.length() > 0) clearNumberInput();
+            if (channelListVisible) {
+                int step = (code == KeyEvent.KEYCODE_DPAD_UP) ? -1 : -DRAWER_PAGE_STEP;
+                moveDrawerSelection(step);
+            } else {
+                if (controlBarVisible) hideQuickControlBar();
+                switchRelativeChannelDebounced(-1);
+            }
+            return true;
+        }
+
+        // 7. 下键 / 频道+ / PageDown
+        if (code == KeyEvent.KEYCODE_DPAD_DOWN
+                || code == KeyEvent.KEYCODE_CHANNEL_UP
+                || code == KeyEvent.KEYCODE_PAGE_DOWN) {
+            if (pendingNumber.length() > 0) clearNumberInput();
+            if (channelListVisible) {
+                int step = (code == KeyEvent.KEYCODE_DPAD_DOWN) ? 1 : DRAWER_PAGE_STEP;
+                moveDrawerSelection(step);
+            } else {
+                if (controlBarVisible) hideQuickControlBar();
+                switchRelativeChannelDebounced(1);
+            }
+            return true;
+        }
+
+        // 8. 菜单键：抽屉中收藏当前高亮频道；观看时呼出/收起快捷控制栏
+        if (code == KeyEvent.KEYCODE_MENU) {
+            if (repeat > 0) return true;
+            if (channelListVisible) {
+                if (selectedListIndex >= 0 && selectedListIndex < visibleDrawerIndices.size()) {
+                    toggleFavoriteForIndex(visibleDrawerIndices.get(selectedListIndex));
+                    resetDrawerAutoHide();
+                }
+            } else if (controlBarVisible) {
+                hideQuickControlBar();
+            } else {
+                showQuickControlBar(true);
+            }
+            return true;
+        }
+
+        // 9. 信息键 / 收藏键 / 刷新键 / 播放暂停键
+        if (code == KeyEvent.KEYCODE_INFO) {
+            if (repeat == 0 && !loadingOverlayVisible) {
+                Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+                showChannelHint(ch.name, getDisplayNumberForIndex(channelIndex),
+                        lastKnownQualityLabel + "  " + getAspectModeName());
+            }
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_BOOKMARK || code == KeyEvent.KEYCODE_STAR) {
+            if (repeat == 0) {
+                int targetIdx = (channelListVisible && selectedListIndex >= 0
+                        && selectedListIndex < visibleDrawerIndices.size())
+                        ? visibleDrawerIndices.get(selectedListIndex) : channelIndex;
+                toggleFavoriteForIndex(targetIdx);
+                if (controlBarVisible) refreshQuickControlLabels();
+            }
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_F5 || code == KeyEvent.KEYCODE_REFRESH) {
+            if (repeat == 0) reloadCurrentChannel();
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            if (repeat == 0) handlePlayPauseToggle();
+            return true;
+        }
+
+        return true;
     }
+
+    // ==================== 生命周期 ====================
 
     @Override
     protected void onPause() {
@@ -1991,7 +2666,16 @@ public final class MainActivity extends Activity {
             handler.removeCallbacks(netErrorRetryRunnable);
             netErrorRetryRunnable = null;
         }
+        if (exoBufferWatchdogRunnable != null) {
+            handler.removeCallbacks(exoBufferWatchdogRunnable);
+            exoBufferWatchdogRunnable = null;
+        }
+        if (exoRecoveryRunnable != null) {
+            handler.removeCallbacks(exoRecoveryRunnable);
+            exoRecoveryRunnable = null;
+        }
         if (exoPlayerActive && exoPlayer != null) {
+            exoPausedAtMs = SystemClock.uptimeMillis();
             try {
                 exoPlayer.pause();
             } catch (Throwable ignored) {
@@ -2013,6 +2697,10 @@ public final class MainActivity extends Activity {
             pausedByLifecycle = false;
             if (exoPlayerActive && exoPlayer != null) {
                 try {
+                    long bgElapsed = exoPausedAtMs > 0 ? (SystemClock.uptimeMillis() - exoPausedAtMs) : 0;
+                    if (bgElapsed >= EXO_BACKGROUND_RESYNC_MS) {
+                        exoPlayer.seekToDefaultPosition();
+                    }
                     exoPlayer.play();
                 } catch (Throwable ignored) {
                 }
@@ -2048,29 +2736,97 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(outState);
     }
 
-    // ================= ExoPlayer 原生播放（CCTV-6 yangshipin 桌面端） =================
+    // ==================== ExoPlayer 原生播放与全生命周期自愈 ====================
 
-    private void updateExoPlayerViewAspectRatio() {
+    /**
+     * 使用 TextureView Matrix 精确渲染三种画幅模式，无任何布局闪烁与父容器裁切限制。
+     */
+    private void updateExoPlayerViewTransform() {
         if (exoPlayerView == null || rootContainer == null) return;
-        int containerW = rootContainer.getWidth();
-        int containerH = rootContainer.getHeight();
-        if (containerW <= 0 || containerH <= 0) return;
+        int cw = rootContainer.getWidth();
+        int ch = rootContainer.getHeight();
+        if (cw <= 0 || ch <= 0) return;
 
-        int targetW = containerW;
-        int targetH = containerH;
-        if (exoVideoWidth > 0 && exoVideoHeight > 0) {
+        Matrix matrix = new Matrix();
+        if (exoVideoWidth > 0 && exoVideoHeight > 0 && aspectMode != ASPECT_STRETCH) {
             float videoRatio = (exoVideoWidth * exoPixelWidthHeightRatio) / exoVideoHeight;
-            float containerRatio = (float) containerW / containerH;
-            if (videoRatio > containerRatio) {
-                targetW = containerW;
-                targetH = Math.max(1, Math.round(containerW / videoRatio));
-            } else {
-                targetH = containerH;
-                targetW = Math.max(1, Math.round(containerH * videoRatio));
+            float viewRatio = (float) cw / ch;
+            float scaleX = 1f;
+            float scaleY = 1f;
+            if (aspectMode == ASPECT_FIT) {
+                if (videoRatio > viewRatio) {
+                    scaleY = viewRatio / videoRatio;
+                } else {
+                    scaleX = videoRatio / viewRatio;
+                }
+            } else if (aspectMode == ASPECT_CROP) {
+                if (videoRatio > viewRatio) {
+                    scaleX = videoRatio / viewRatio;
+                } else {
+                    scaleY = viewRatio / videoRatio;
+                }
             }
+            matrix.setScale(scaleX, scaleY, cw / 2f, ch / 2f);
         }
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(targetW, targetH, Gravity.CENTER);
-        exoPlayerView.setLayoutParams(lp);
+        exoPlayerView.setTransform(matrix);
+    }
+
+    private void cancelExoBufferWatchdog() {
+        if (exoBufferWatchdogRunnable != null) {
+            handler.removeCallbacks(exoBufferWatchdogRunnable);
+            exoBufferWatchdogRunnable = null;
+        }
+    }
+
+    private void triggerExoStreamRecovery(final int gen, final String reason) {
+        if (isDestroyed || pausedByLifecycle || gen != loadGeneration || expectedOfficialUrl == null) return;
+        cancelExoBufferWatchdog();
+
+        if (exoRecoveryCount < MAX_EXO_RECOVERY) {
+            exoRecoveryCount++;
+            final int attempt = exoRecoveryCount;
+            final long delayMs = attempt == 1 ? 1000L : (attempt == 2 ? 2500L : 4500L);
+            Log.w(TAG, "[EXO_SELF_HEAL #" + attempt + "/" + MAX_EXO_RECOVERY + "] gen=" + gen + " reason=" + reason);
+
+            releaseExoPlayer();
+            Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+            showLoadingOverlay(ch, getDisplayNumberForIndex(channelIndex),
+                    reason + "，正在自动重连 (" + attempt + "/" + MAX_EXO_RECOVERY + ")...");
+            currentLoadingProgress = 30;
+            loadingProgressBar.setProgress(currentLoadingProgress);
+
+            if (exoRecoveryRunnable != null) {
+                handler.removeCallbacks(exoRecoveryRunnable);
+            }
+            exoRecoveryRunnable = () -> {
+                exoRecoveryRunnable = null;
+                if (isDestroyed || pausedByLifecycle || gen != loadGeneration || expectedOfficialUrl == null) return;
+                committedGeneration = 0;
+                mainFrameErrorGen = 0;
+                capturedM3u8Url = null;
+                hlsPlayerInjected = false;
+                redirectRetryCount = 0;
+                currentUseExoOnM3u8 = needsExoPlayerOnM3u8(expectedOfficialUrl);
+                cleanupWebViewBeforeSwitch();
+                if (needsDesktopUA(expectedOfficialUrl)) {
+                    loadDesktopPageWithHeaders(expectedOfficialUrl);
+                } else {
+                    webView.loadUrl(expectedOfficialUrl);
+                }
+                scheduleWhiteScreenCheck();
+                scheduleLoadingOverlayFallback(gen);
+            };
+            handler.postDelayed(exoRecoveryRunnable, delayMs);
+            return;
+        }
+
+        // 达到最大自动恢复次数，给出可点击/可聚焦恢复菜单
+        releaseExoPlayer();
+        Channel ch = ChannelCatalog.CHANNELS.get(channelIndex);
+        showLoadingOverlay(ch, getDisplayNumberForIndex(channelIndex),
+                reason + "，自动重连失败，请选择重试或切换频道");
+        loadingSpinner.setVisibility(View.GONE);
+        showLoadingActionBar();
     }
 
     private void playHlsWithExoPlayer(String m3u8Url, final int gen) {
@@ -2106,6 +2862,9 @@ public final class MainActivity extends Activity {
             exoHeaders.put("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
             DefaultHttpDataSource.Factory httpDsFactory = new DefaultHttpDataSource.Factory()
                     .setUserAgent(DESKTOP_UA)
+                    .setConnectTimeoutMs(10000)
+                    .setReadTimeoutMs(12000)
+                    .setAllowCrossProtocolRedirects(true)
                     .setDefaultRequestProperties(exoHeaders);
             HlsMediaSource.Factory hlsFactory = new HlsMediaSource.Factory(httpDsFactory)
                     .setAllowChunklessPreparation(true);
@@ -2131,6 +2890,23 @@ public final class MainActivity extends Activity {
                 public void onPlaybackStateChanged(int state) {
                     String s = stateName(state) + (exoPlayer != null && exoPlayer.getPlayWhenReady() ? "/PLAYING" : "/PAUSED");
                     Log.i(TAG, "[EXOPLAYER_STATE] " + s);
+                    if (isDestroyed || gen != loadGeneration || !exoPlayerActive) return;
+
+                    if (state == Player.STATE_READY) {
+                        cancelExoBufferWatchdog();
+                    } else if (state == Player.STATE_BUFFERING && !pausedByLifecycle) {
+                        cancelExoBufferWatchdog();
+                        exoBufferWatchdogRunnable = () -> {
+                            exoBufferWatchdogRunnable = null;
+                            if (!isDestroyed && !pausedByLifecycle && gen == loadGeneration && exoPlayerActive
+                                    && exoPlayer != null && exoPlayer.getPlaybackState() == Player.STATE_BUFFERING) {
+                                triggerExoStreamRecovery(gen, "信号缓冲超时");
+                            }
+                        };
+                        handler.postDelayed(exoBufferWatchdogRunnable, EXO_BUFFER_WATCHDOG_MS);
+                    } else if (state == Player.STATE_ENDED && !pausedByLifecycle) {
+                        triggerExoStreamRecovery(gen, "直播流已中断");
+                    }
                 }
 
                 @Override
@@ -2141,30 +2917,23 @@ public final class MainActivity extends Activity {
                             ? videoSize.pixelWidthHeightRatio : 1.0f;
                     Log.i(TAG, "[EXOPLAYER_VID_SIZE] " + exoVideoWidth + "x" + exoVideoHeight
                             + " sar=" + exoPixelWidthHeightRatio);
-                    updateExoPlayerViewAspectRatio();
+                    updateExoPlayerViewTransform();
                 }
 
                 @Override
                 public void onRenderedFirstFrame() {
                     Log.i(TAG, "[EXOPLAYER_FIRST_FRAME]");
+                    exoRecoveryCount = 0;
+                    cancelExoBufferWatchdog();
+                    updateExoPlayerViewTransform();
                     dismissLoadingOverlay(gen, formatQualityLabel(exoVideoWidth, exoVideoHeight, true));
                 }
 
                 @Override
                 public void onPlayerError(PlaybackException error) {
-                    String err = "ERR code=" + error.errorCode + " " + error.getMessage();
-                    Log.e(TAG, "[EXOPLAYER_ERR] " + err, error);
-                    if (loadingOverlayVisible && autoReloadCount < 1 && !isDestroyed
-                            && !pausedByLifecycle && gen == loadGeneration && expectedOfficialUrl != null) {
-                        releaseExoPlayer();
-                        triggerChannelAutoRetry(gen, "流连接异常，正在重新获取信号...");
-                        return;
-                    }
-                    if (loadingOverlayVisible) {
-                        loadingSpinner.setVisibility(View.GONE);
-                        loadingStatusText.setText("播放出错 (" + error.errorCode + ")，按 ▶ 重试或 ▲▼ 换台");
-                    } else {
-                        showStatusToast("播放中断，按 ▶ 刷新重试");
+                    Log.e(TAG, "[EXOPLAYER_ERR] code=" + error.errorCode + " " + error.getMessage(), error);
+                    if (!isDestroyed && !pausedByLifecycle && gen == loadGeneration) {
+                        triggerExoStreamRecovery(gen, "信号波动 (" + error.errorCode + ")");
                     }
                 }
             });
@@ -2178,10 +2947,9 @@ public final class MainActivity extends Activity {
             textureView.setLayoutParams(lp);
             exoPlayer.setVideoTextureView(textureView);
 
-            // 插入在索引 1（紧跟在 WebView 之后），位于加载遮罩与所有 HUD 之下
             rootContainer.addView(textureView, Math.min(1, rootContainer.getChildCount()));
             exoPlayerView = textureView;
-            updateExoPlayerViewAspectRatio();
+            updateExoPlayerViewTransform();
 
             MediaSource ms = hlsFactory.createMediaSource(MediaItem.fromUri(m3u8Url));
             exoPlayer.setMediaSource(ms);
@@ -2189,6 +2957,8 @@ public final class MainActivity extends Activity {
             exoPlayer.setPlayWhenReady(true);
         } catch (Throwable t) {
             Log.e(TAG, "[EXOPLAYER_ERR] 创建 ExoPlayer 失败: " + t.getMessage(), t);
+            // 关键修复：回退网页播放前必须关闭 currentUseExoOnM3u8，彻底避免死循环
+            currentUseExoOnM3u8 = false;
             releaseExoPlayer();
             if (expectedOfficialUrl != null && !isDestroyed) {
                 loadDesktopPageWithHeaders(expectedOfficialUrl);
@@ -2199,6 +2969,11 @@ public final class MainActivity extends Activity {
 
     private void releaseExoPlayer() {
         try {
+            cancelExoBufferWatchdog();
+            if (exoRecoveryRunnable != null) {
+                handler.removeCallbacks(exoRecoveryRunnable);
+                exoRecoveryRunnable = null;
+            }
             exoPlayerActive = false;
             exoVideoWidth = 0;
             exoVideoHeight = 0;
@@ -2232,16 +3007,10 @@ public final class MainActivity extends Activity {
         customFullscreenView = null;
         customFullscreenCallback = null;
         if (cb != null) {
-            try {
-                cb.onCustomViewHidden();
-            } catch (Throwable ignored) {
-            }
+            try { cb.onCustomViewHidden(); } catch (Throwable ignored) {}
         }
         if (rootContainer != null) {
-            try {
-                rootContainer.removeView(viewToRemove);
-            } catch (Throwable ignored) {
-            }
+            try { rootContainer.removeView(viewToRemove); } catch (Throwable ignored) {}
         }
         if (webView != null && !exoPlayerActive && !isDestroyed) {
             webView.setVisibility(View.VISIBLE);
@@ -2253,7 +3022,7 @@ public final class MainActivity extends Activity {
         isDestroyed = true;
         cancelPendingChecks();
         scheduler.shutdownNow();
-        handler.removeCallbacksAndMessages(null);
+        cancelScheduledRunnables();
         exitCustomFullscreen();
         releaseExoPlayer();
         if (webView != null) {
@@ -2273,7 +3042,7 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    // ==================== 频道列表抽屉 ====================
+    // ==================== 频道列表抽屉（收藏夹 + 分省分组 + O(1) 高亮） ====================
 
     private static int extractChannelNumber(String name) {
         if (name == null) return 999;
@@ -2283,7 +3052,6 @@ public final class MainActivity extends Activity {
         int end = start;
         while (end < name.length() && Character.isDigit(name.charAt(end))) end++;
         if (end == start) return 999;
-        // 避免将 CCTV-4K / CCTV-8K 误解析为 4 / 8 号频道而插入 CCTV-4 / CCTV-8 位置
         if (end < name.length() && (name.charAt(end) == 'K' || name.charAt(end) == 'k')) {
             return 999;
         }
@@ -2323,22 +3091,23 @@ public final class MainActivity extends Activity {
         int n = DRAWER_CATEGORIES.length;
         selectedCategoryIndex = ((selectedCategoryIndex + delta) % n + n) % n;
         renderCategoryTabs();
-        rebuildDrawerListItems();
-        updateListHighlight();
+        rebuildDrawerListItems(true);
+        updateListHighlight(false);
     }
 
     private void renderCategoryTabs() {
         if (channelCategoryTabs == null) return;
         channelCategoryTabs.removeAllViews();
-        int padH = dpToPx(10);
+        int padH = dpToPx(6);
         int padV = dpToPx(5);
-        int gap = dpToPx(6);
+        int gap = dpToPx(5);
         for (int i = 0; i < DRAWER_CATEGORIES.length; i++) {
             final int catIdx = i;
             boolean active = (i == selectedCategoryIndex);
             TextView tab = new TextView(this);
             tab.setText(DRAWER_CATEGORIES[i]);
             tab.setTextSize(12);
+            tab.setSingleLine(true);
             tab.setGravity(Gravity.CENTER);
             tab.setPadding(padH, padV, padH, padV);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -2358,39 +3127,67 @@ public final class MainActivity extends Activity {
             tab.setOnClickListener(v -> {
                 selectedCategoryIndex = catIdx;
                 renderCategoryTabs();
-                rebuildDrawerListItems();
-                updateListHighlight();
+                rebuildDrawerListItems(true);
+                updateListHighlight(false);
                 resetDrawerAutoHide();
             });
             channelCategoryTabs.addView(tab);
         }
     }
 
-    private void rebuildDrawerListItems() {
+    private void addDrawerGroupHeader(String groupName) {
+        TextView header = new TextView(this);
+        header.setText(groupName);
+        header.setTextSize(11);
+        header.setTextColor(Color.parseColor("#99FBBF24"));
+        header.setTypeface(null, Typeface.BOLD);
+        header.setPadding(dpToPx(12), dpToPx(10), dpToPx(12), dpToPx(4));
+        channelListItems.addView(header);
+    }
+
+    private void rebuildDrawerListItems(boolean locatePlayingChannel) {
         if (sortedChannelIndices == null) buildSortedChannelList();
         channelListItems.removeAllViews();
         visibleDrawerIndices.clear();
-        selectedListIndex = 0;
+        visibleDrawerRows.clear();
+        lastHighlightedListIndex = -1;
+        if (locatePlayingChannel) {
+            selectedListIndex = 0;
+        }
 
         String activeCat = DRAWER_CATEGORIES[selectedCategoryIndex];
-        boolean showAll = "全部".equals(activeCat);
-        int padH = dpToPx(14);
-        int padV = dpToPx(11);
-        int rowGap = dpToPx(4);
+        boolean showFav = CAT_FAVORITES.equals(activeCat);
+        boolean showAll = CAT_ALL.equals(activeCat);
+        boolean showLocalGroups = Channel.CAT_LOCAL.equals(activeCat);
+
+        int padH = dpToPx(12);
+        int padV = dpToPx(10);
+        int rowGap = dpToPx(3);
+        String lastGroup = "";
 
         for (int i = 0; i < sortedChannelIndices.size(); i++) {
-            int origIdx = sortedChannelIndices.get(i);
+            final int origIdx = sortedChannelIndices.get(i);
             Channel ch = ChannelCatalog.CHANNELS.get(origIdx);
-            if (!showAll && !activeCat.equals(ch.category)) continue;
+            if (showFav) {
+                if (!favoriteUrls.contains(ch.officialUrl)) continue;
+            } else if (!showAll && !activeCat.equals(ch.category)) {
+                continue;
+            }
+
+            if (showLocalGroups && !ch.group.isEmpty() && !ch.group.equals(lastGroup)) {
+                lastGroup = ch.group;
+                addDrawerGroupHeader(ch.group);
+            }
 
             final int listPos = visibleDrawerIndices.size();
             visibleDrawerIndices.add(origIdx);
             boolean isPlaying = (origIdx == channelIndex);
+            boolean isFav = favoriteUrls.contains(ch.officialUrl);
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(padH, padV, padH, padV);
+            row.setPadding(padH, padV, dpToPx(6), padV);
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rowLp.bottomMargin = rowGap;
@@ -2405,11 +3202,11 @@ public final class MainActivity extends Activity {
             numTv.setText(String.format(Locale.ROOT, "%02d", i + 1));
             numTv.setTextSize(13);
             numTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            numTv.setMinWidth(dpToPx(30));
+            numTv.setMinWidth(dpToPx(28));
 
             TextView nameTv = new TextView(this);
             nameTv.setText(ch.name);
-            nameTv.setTextSize(15);
+            nameTv.setTextSize(14.5f);
             nameTv.setSingleLine(true);
             LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -2417,18 +3214,48 @@ public final class MainActivity extends Activity {
             nameTv.setLayoutParams(nameLp);
 
             TextView liveTv = new TextView(this);
-            liveTv.setText(isPlaying ? "● 播放中" : "");
+            liveTv.setText(isPlaying ? "●" : "");
             liveTv.setTextSize(11);
+            liveTv.setPadding(dpToPx(4), 0, dpToPx(4), 0);
             liveTv.setVisibility(isPlaying ? View.VISIBLE : View.GONE);
+
+            TextView favTv = new TextView(this);
+            favTv.setText(isFav ? "★" : "☆");
+            favTv.setTextSize(15);
+            favTv.setGravity(Gravity.CENTER);
+            favTv.setPadding(dpToPx(8), dpToPx(2), dpToPx(8), dpToPx(2));
+            favTv.setClickable(true);
+            favTv.setOnClickListener(v -> {
+                toggleFavoriteForIndex(origIdx);
+                resetDrawerAutoHide();
+            });
 
             row.addView(numTv);
             row.addView(nameTv);
             row.addView(liveTv);
+            row.addView(favTv);
 
-            if (isPlaying) {
+            styleDrawerRow(row, false, isFav);
+            if (isPlaying && locatePlayingChannel) {
                 selectedListIndex = listPos;
             }
+            visibleDrawerRows.add(row);
             channelListItems.addView(row);
+        }
+
+        if (visibleDrawerIndices.isEmpty()) {
+            TextView emptyTv = new TextView(this);
+            emptyTv.setText(showFav
+                    ? (isTvDevice
+                    ? "暂无收藏频道\n\n在频道列表选中任意台\n按「菜单键」或长按「OK」即可收藏"
+                    : "暂无收藏频道\n\n点击任意频道右侧的 ☆\n即可加入常用收藏列表")
+                    : "该分类暂无频道");
+            emptyTv.setTextSize(13);
+            emptyTv.setTextColor(Color.parseColor("#80FFFFFF"));
+            emptyTv.setGravity(Gravity.CENTER);
+            emptyTv.setLineSpacing(dpToPx(4), 1f);
+            emptyTv.setPadding(dpToPx(20), dpToPx(60), dpToPx(20), dpToPx(20));
+            channelListItems.addView(emptyTv);
         }
 
         channelDrawerCount.setText(showAll
@@ -2436,35 +3263,70 @@ public final class MainActivity extends Activity {
                 : (activeCat + " " + visibleDrawerIndices.size() + " 套"));
     }
 
+    private void styleDrawerRow(LinearLayout row, boolean selected, boolean isFav) {
+        TextView numTv = (TextView) row.getChildAt(0);
+        TextView nameTv = (TextView) row.getChildAt(1);
+        TextView liveTv = (TextView) row.getChildAt(2);
+        TextView favTv = (TextView) row.getChildAt(3);
+        if (selected) {
+            row.setBackgroundResource(R.drawable.bg_channel_item_selected);
+            numTv.setTextColor(Color.parseColor("#CC0B0F19"));
+            nameTv.setTextColor(Color.parseColor("#FF0B0F19"));
+            nameTv.setTypeface(null, Typeface.BOLD);
+            liveTv.setTextColor(Color.parseColor("#FF065F46"));
+            favTv.setTextColor(Color.parseColor(isFav ? "#FF0B0F19" : "#800B0F19"));
+        } else {
+            row.setBackgroundColor(Color.TRANSPARENT);
+            numTv.setTextColor(Color.parseColor("#80FBBF24"));
+            nameTv.setTextColor(Color.parseColor("#EBFFFFFF"));
+            nameTv.setTypeface(null, Typeface.NORMAL);
+            liveTv.setTextColor(Color.parseColor("#FF34D399"));
+            favTv.setTextColor(Color.parseColor(isFav ? "#FFFBBF24" : "#4DFFFFFF"));
+        }
+    }
+
     private void showChannelList() {
+        hideQuickControlBar();
         handler.removeCallbacks(hideChannelHint);
         channelHintBox.animate().cancel();
         channelHintBox.setVisibility(View.GONE);
         channelHintBox.setAlpha(1f);
 
-        selectedCategoryIndex = 0;
+        // 若上次选择的分类不含当前正在播放的频道，自动切到「全部」确保一打开就看到正在看的台
+        Channel curCh = ChannelCatalog.CHANNELS.get(channelIndex);
+        String activeCat = DRAWER_CATEGORIES[selectedCategoryIndex];
+        boolean curInActiveCat = CAT_ALL.equals(activeCat)
+                || (CAT_FAVORITES.equals(activeCat) && favoriteUrls.contains(curCh.officialUrl))
+                || activeCat.equals(curCh.category);
+        if (!curInActiveCat) {
+            selectedCategoryIndex = 1; // 全部
+        }
+
         renderCategoryTabs();
-        rebuildDrawerListItems();
+        rebuildDrawerListItems(true);
 
         channelDrawer.animate().cancel();
         channelDrawer.setAlpha(0f);
         channelDrawer.setTranslationX(-dpToPx(20));
         channelDrawer.setVisibility(View.VISIBLE);
-        channelDrawer.animate().alpha(1f).translationX(0f).setDuration(170L).start();
+        channelDrawer.animate().alpha(1f).translationX(0f).setDuration(160L).start();
         channelListVisible = true;
-        updateListHighlight();
+        updateListHighlight(false);
         resetDrawerAutoHide();
     }
 
     private void hideChannelList() {
         handler.removeCallbacks(autoHideDrawerRunnable);
+        cancelDrawerOkLongPress();
+        drawerOkDownSeen = false;
+        drawerOkLongPressed = false;
         if (!channelListVisible) return;
         channelListVisible = false;
         channelDrawer.animate().cancel();
         channelDrawer.animate()
                 .alpha(0f)
                 .translationX(-dpToPx(16))
-                .setDuration(140L)
+                .setDuration(130L)
                 .withEndAction(() -> {
                     channelDrawer.setVisibility(View.GONE);
                     channelDrawer.setAlpha(1f);
@@ -2473,30 +3335,34 @@ public final class MainActivity extends Activity {
                 .start();
     }
 
-    private void updateListHighlight() {
-        for (int i = 0; i < channelListItems.getChildCount(); i++) {
-            LinearLayout row = (LinearLayout) channelListItems.getChildAt(i);
-            TextView numTv = (TextView) row.getChildAt(0);
-            TextView nameTv = (TextView) row.getChildAt(1);
-            TextView liveTv = (TextView) row.getChildAt(2);
-            if (i == selectedListIndex) {
-                row.setBackgroundResource(R.drawable.bg_channel_item_selected);
-                numTv.setTextColor(Color.parseColor("#CC0B0F19"));
-                nameTv.setTextColor(Color.parseColor("#FF0B0F19"));
-                nameTv.setTypeface(null, Typeface.BOLD);
-                liveTv.setTextColor(Color.parseColor("#CC0B0F19"));
-                channelListScroll.post(() -> {
-                    int targetY = Math.max(0, row.getTop() - channelListScroll.getHeight() / 3);
-                    channelListScroll.smoothScrollTo(0, targetY);
-                });
-            } else {
-                row.setBackgroundColor(Color.TRANSPARENT);
-                numTv.setTextColor(Color.parseColor("#80FBBF24"));
-                nameTv.setTextColor(Color.parseColor("#EBFFFFFF"));
-                nameTv.setTypeface(null, Typeface.NORMAL);
-                liveTv.setTextColor(Color.parseColor("#FF34D399"));
-            }
+    /**
+     * O(1) 增量更新列表高亮：仅刷新上一选中行与新选中行，消除低配盒子卡顿。
+     */
+    private void updateListHighlight(boolean smoothScroll) {
+        if (visibleDrawerRows.isEmpty()) return;
+        if (selectedListIndex < 0 || selectedListIndex >= visibleDrawerRows.size()) {
+            selectedListIndex = 0;
         }
+        if (lastHighlightedListIndex >= 0
+                && lastHighlightedListIndex < visibleDrawerRows.size()
+                && lastHighlightedListIndex != selectedListIndex) {
+            int prevOrigIdx = visibleDrawerIndices.get(lastHighlightedListIndex);
+            styleDrawerRow(visibleDrawerRows.get(lastHighlightedListIndex), false, isFavoriteChannel(prevOrigIdx));
+        }
+
+        int curOrigIdx = visibleDrawerIndices.get(selectedListIndex);
+        LinearLayout curRow = visibleDrawerRows.get(selectedListIndex);
+        styleDrawerRow(curRow, true, isFavoriteChannel(curOrigIdx));
+        lastHighlightedListIndex = selectedListIndex;
+
+        channelListScroll.post(() -> {
+            int targetY = Math.max(0, curRow.getTop() - channelListScroll.getHeight() / 3);
+            if (smoothScroll) {
+                channelListScroll.smoothScrollTo(0, targetY);
+            } else {
+                channelListScroll.scrollTo(0, targetY);
+            }
+        });
     }
 
     private void selectChannelFromList() {
@@ -2506,10 +3372,10 @@ public final class MainActivity extends Activity {
         }
         int origIdx = visibleDrawerIndices.get(selectedListIndex);
         hideChannelList();
-        loadChannel(origIdx);
+        commitLoadChannel(origIdx, false, null);
     }
 
-    // ==================== 智能数字直跳 ====================
+    // ==================== 智能数字直跳（动态支持任意位数） ====================
 
     private void clearNumberInput() {
         if (numberInputTimeoutRunnable != null) {
@@ -2537,7 +3403,9 @@ public final class MainActivity extends Activity {
         if (numberInputTimeoutRunnable != null) {
             handler.removeCallbacks(numberInputTimeoutRunnable);
         }
-        if (pendingNumber.length() >= 2) {
+        int totalChannels = sortedChannelIndices.size();
+        int maxDigits = Math.max(2, String.valueOf(totalChannels).length());
+        if (pendingNumber.length() >= maxDigits) {
             pendingNumber.setLength(0);
         }
         pendingNumber.append(digit);
@@ -2545,24 +3413,23 @@ public final class MainActivity extends Activity {
         String numStr = pendingNumber.toString();
         int parsed = Integer.parseInt(numStr);
         numberInputHint.setText(numStr);
-        if (parsed >= 1 && parsed <= sortedChannelIndices.size()) {
+        if (parsed >= 1 && parsed <= totalChannels) {
             Channel previewCh = ChannelCatalog.CHANNELS.get(sortedChannelIndices.get(parsed - 1));
             numberInputPreview.setText(previewCh.name);
             numberInputPreview.setTextColor(Color.parseColor("#D9FFFFFF"));
         } else {
-            numberInputPreview.setText("范围 1-" + sortedChannelIndices.size());
+            numberInputPreview.setText("范围 1-" + totalChannels);
             numberInputPreview.setTextColor(Color.parseColor("#FFF87171"));
         }
         numberInputBox.setVisibility(View.VISIBLE);
 
-        // 智能延迟：满 2 位 450ms 即切；1 位且不可能组成有效 2 位数（parsed*10 > 频道总数）750ms 即切；否则 1600ms 等第 2 位
         long delayMs;
-        if (pendingNumber.length() >= 2) {
+        if (pendingNumber.length() >= maxDigits) {
             delayMs = 450L;
-        } else if (parsed * 10 > sortedChannelIndices.size()) {
-            delayMs = 750L;
+        } else if (parsed > 0 && parsed * 10 > totalChannels) {
+            delayMs = 700L;
         } else {
-            delayMs = 1600L;
+            delayMs = 1500L;
         }
 
         numberInputTimeoutRunnable = this::confirmPendingNumberImmediately;
@@ -2573,11 +3440,13 @@ public final class MainActivity extends Activity {
         if (sortedChannelIndices == null) buildSortedChannelList();
         if (num >= 1 && num <= sortedChannelIndices.size()) {
             int origIdx = sortedChannelIndices.get(num - 1);
-            loadChannel(origIdx);
+            commitLoadChannel(origIdx, false, null);
             return;
         }
         showStatusToast("未找到频道 " + num + "（有效范围 1-" + sortedChannelIndices.size() + "）");
     }
+
+    // ==================== 沉浸式全屏与域名规则 ====================
 
     private void enterImmersiveMode() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -2622,8 +3491,6 @@ public final class MainActivity extends Activity {
         if (url == null) return false;
         String lc = url.toLowerCase(Locale.ROOT);
         if (isYangshipinDesktopUrl(lc)) return true;
-        // 广东/浙江/福建/河北/山西官方页均返回纯净 HTTPS HLS 流，拦截后交 ExoPlayer 原生硬解
-        // 上海看看新闻 CDN 带浏览器防盗链校验，留在 WebView 内无边框全屏播放
         return lc.contains("gdtv.cn/")
                 || lc.contains("cztv.com/")
                 || lc.contains("live.fjtv.net/")
@@ -2738,32 +3605,26 @@ public final class MainActivity extends Activity {
         return path.toLowerCase(Locale.ROOT).endsWith(".m3u8");
     }
 
-    private boolean isOfficialCctvUrl(String url) {
+    /**
+     * 仅允许官方广电页面域名发生顶层文档跳转，拦截广告/外链劫持（不放行纯 CDN 域名作为主框架跳转）。
+     */
+    private boolean isOfficialNavigationUrl(String url) {
         try {
             String host = new URI(url).getHost();
             if (host == null) return false;
             host = host.toLowerCase(Locale.ROOT);
-            if (host.equals("cctv.com") || host.endsWith(".cctv.com")) return true;
-            if (host.equals("cntv.cn") || host.endsWith(".cntv.cn")) return true;
-            if (host.equals("cctvpics.com") || host.endsWith(".cctvpics.com")) return true;
-            if (host.equals("gxtv.cn") || host.endsWith(".gxtv.cn")) return true;
-            if (host.equals("liangtv.cn") || host.endsWith(".liangtv.cn")) return true;
-            if (host.equals("alicdn.com") || host.endsWith(".alicdn.com")) return true;
-            if (host.equals("aliyun.com") || host.endsWith(".aliyun.com")) return true;
-            if (host.equals("yangshipin.cn") || host.endsWith(".yangshipin.cn")) return true;
-            if (host.equals("ysp.cctv.cn") || host.endsWith(".ysp.cctv.cn")) return true;
-            if (host.equals("smtcdns.net") || host.endsWith(".smtcdns.net")) return true;
-            if (host.equals("kankanews.com") || host.endsWith(".kankanews.com")) return true;
-            if (host.equals("kksmg.com") || host.endsWith(".kksmg.com")) return true;
-            if (host.equals("statickksmg.com") || host.endsWith(".statickksmg.com")) return true;
-            if (host.equals("gdtv.cn") || host.endsWith(".gdtv.cn")) return true;
-            if (host.equals("itouchtv.cn") || host.endsWith(".itouchtv.cn")) return true;
-            if (host.equals("cztv.com") || host.endsWith(".cztv.com")) return true;
-            if (host.equals("fjtv.net") || host.endsWith(".fjtv.net")) return true;
-            if (host.equals("hebtv.com") || host.endsWith(".hebtv.com")) return true;
-            if (host.equals("hebrts.cn") || host.endsWith(".hebrts.cn")) return true;
-            if (host.equals("sxrtv.com") || host.endsWith(".sxrtv.com")) return true;
-            return false;
+            return host.equals("cctv.com") || host.endsWith(".cctv.com")
+                    || host.equals("cntv.cn") || host.endsWith(".cntv.cn")
+                    || host.equals("yangshipin.cn") || host.endsWith(".yangshipin.cn")
+                    || host.equals("ysp.cctv.cn") || host.endsWith(".ysp.cctv.cn")
+                    || host.equals("gxtv.cn") || host.endsWith(".gxtv.cn")
+                    || host.equals("kankanews.com") || host.endsWith(".kankanews.com")
+                    || host.equals("gdtv.cn") || host.endsWith(".gdtv.cn")
+                    || host.equals("cztv.com") || host.endsWith(".cztv.com")
+                    || host.equals("fjtv.net") || host.endsWith(".fjtv.net")
+                    || host.equals("hebtv.com") || host.endsWith(".hebtv.com")
+                    || host.equals("hebrts.cn") || host.endsWith(".hebrts.cn")
+                    || host.equals("sxrtv.com") || host.endsWith(".sxrtv.com");
         } catch (Exception ignored) {
             return false;
         }
@@ -2783,9 +3644,6 @@ public final class MainActivity extends Activity {
             this.activity = a;
         }
 
-        /**
-         * 彻底替换 Android WebView 默认的丑陋大灰播放键封面，返回 1x1 透明图。
-         */
         @Override
         public Bitmap getDefaultVideoPoster() {
             if (transparentPoster == null) {

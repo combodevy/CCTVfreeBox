@@ -6,7 +6,7 @@
     android:background="#000000"
     android:keepScreenOn="true">
 
-    <!-- 索引 0：底层 WebView（ExoPlayer TextureView 与 HTML5 全屏 View 均插在索引 1，位于所有 HUD 之下） -->
+    <!-- 索引 0：底层 WebView（ExoPlayer TextureView 插在索引 1，位于所有 HUD 之下） -->
     <WebView
         android:id="@+id/live_web_view"
         android:layout_width="match_parent"
@@ -14,7 +14,7 @@
         android:focusable="true"
         android:focusableInTouchMode="true" />
 
-    <!-- 精致电视换台加载遮罩：彻底遮住网页加载白屏、默认灰三角与未排版页面，首帧出画后自动丝滑淡出 -->
+    <!-- 原生电视换台加载遮罩：遮住网页加载白屏、默认灰三角与未排版页面，首帧出画后自动淡出 -->
     <FrameLayout
         android:id="@+id/loading_overlay"
         android:layout_width="match_parent"
@@ -92,6 +92,65 @@
                     android:textColor="#B3FFFFFF"
                     android:textSize="13sp" />
             </LinearLayout>
+
+            <!-- 超时或断网时出现的可点击/可聚焦恢复操作栏 -->
+            <LinearLayout
+                android:id="@+id/loading_action_bar"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="22dp"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/btn_loading_retry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_action_btn_primary"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingLeft="20dp"
+                    android:paddingTop="9dp"
+                    android:paddingRight="20dp"
+                    android:paddingBottom="9dp"
+                    android:text="刷新重试"
+                    android:textColor="#FF0B0F19"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btn_loading_last"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="12dp"
+                    android:background="@drawable/bg_action_btn"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingLeft="18dp"
+                    android:paddingTop="9dp"
+                    android:paddingRight="18dp"
+                    android:paddingBottom="9dp"
+                    android:text="回看上台"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btn_loading_next"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="12dp"
+                    android:background="@drawable/bg_action_btn"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingLeft="18dp"
+                    android:paddingTop="9dp"
+                    android:paddingRight="18dp"
+                    android:paddingBottom="9dp"
+                    android:text="切换下一台"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <TextView
@@ -101,12 +160,12 @@
             android:layout_gravity="bottom|center_horizontal"
             android:layout_marginBottom="28dp"
             android:letterSpacing="0.04"
-            android:text="▲ ▼ 换台    OK 频道列表    0-9 数字直跳    ◀ 回看上台    ▶ 刷新"
+            android:text="▲ ▼ 换台    OK 频道列表    0-9 数字直跳    菜单 更多操作    ◀ 回看    ▶ 刷新"
             android:textColor="#66FFFFFF"
             android:textSize="12sp" />
     </FrameLayout>
 
-    <!-- 左上角频道胶囊卡片（换台/恢复时淡入显示，2.5s 自动淡出） -->
+    <!-- 左上角频道胶囊卡片（换台/信息键/控制栏呼出时显示） -->
     <LinearLayout
         android:id="@+id/channel_hint_box"
         android:layout_width="wrap_content"
@@ -161,7 +220,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 右上角状态反馈胶囊（仅用于操作反馈/异常提示，不再闪无意义的 PROGRESS） -->
+    <!-- 右上角状态反馈胶囊 -->
     <TextView
         android:id="@+id/progress_hint"
         android:layout_width="wrap_content"
@@ -169,7 +228,7 @@
         android:layout_gravity="top|end"
         android:layout_margin="24dp"
         android:background="@drawable/bg_hud_pill"
-        android:maxWidth="340dp"
+        android:maxWidth="360dp"
         android:paddingLeft="16dp"
         android:paddingTop="10dp"
         android:paddingRight="16dp"
@@ -178,10 +237,147 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
+    <!-- 底部极简快捷控制栏（点击屏幕中/右侧或遥控器按菜单键呼出，4秒无操作自动淡出） -->
+    <HorizontalScrollView
+        android:id="@+id/quick_control_container"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginLeft="20dp"
+        android:layout_marginRight="20dp"
+        android:layout_marginBottom="26dp"
+        android:background="@drawable/bg_control_bar"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/quick_control_bar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="10dp"
+            android:paddingTop="8dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:id="@+id/btn_ctrl_channels"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="频道列表"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_prev"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="上一台"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_next"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="下一台"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_last"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="回看上台"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_reload"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="刷新"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_fav"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="☆ 收藏"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_aspect"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="比例 自适应"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
     <!-- 左侧频道列表抽屉 -->
     <LinearLayout
         android:id="@+id/channel_drawer"
-        android:layout_width="320dp"
+        android:layout_width="344dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
         android:background="@drawable/bg_channel_drawer"
@@ -194,9 +390,9 @@
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingLeft="20dp"
-            android:paddingTop="20dp"
+            android:paddingTop="18dp"
             android:paddingRight="20dp"
-            android:paddingBottom="14dp">
+            android:paddingBottom="12dp">
 
             <TextView
                 android:layout_width="0dp"
@@ -211,27 +407,27 @@
                 android:id="@+id/channel_drawer_count"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="共 95 套"
+                android:text="共 96 套"
                 android:textColor="#80FFFFFF"
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- 分类筛选栏：遥控器 ◀▶ 或点击直接切换 全部 / 央视 / 卫视 / 地方 -->
+        <!-- 分类筛选栏：收藏 / 全部 / 央视 / 卫视 / 地方 -->
         <LinearLayout
             android:id="@+id/channel_category_tabs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingLeft="14dp"
-            android:paddingRight="14dp"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
             android:paddingBottom="10dp" />
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginLeft="16dp"
-            android:layout_marginRight="16dp"
+            android:layout_marginLeft="14dp"
+            android:layout_marginRight="14dp"
             android:background="#1FFFFFFF" />
 
         <ScrollView
@@ -247,20 +443,21 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingLeft="12dp"
-                android:paddingTop="10dp"
-                android:paddingRight="12dp"
+                android:paddingLeft="10dp"
+                android:paddingTop="8dp"
+                android:paddingRight="10dp"
                 android:paddingBottom="14dp" />
         </ScrollView>
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginLeft="16dp"
-            android:layout_marginRight="16dp"
+            android:layout_marginLeft="14dp"
+            android:layout_marginRight="14dp"
             android:background="#1FFFFFFF" />
 
         <TextView
+            android:id="@+id/channel_drawer_hint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
@@ -268,7 +465,7 @@
             android:paddingTop="10dp"
             android:paddingRight="12dp"
             android:paddingBottom="12dp"
-            android:text="◀▶ 分类   ▲▼ 选台   OK 播放   返回 关闭"
+            android:text="◀▶ 分类   ▲▼ 选台   OK 播放   菜单 收藏   返回 关闭"
             android:textColor="#73FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>

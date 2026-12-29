@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cctvfreebox-status",
-  "compatibility_date": "2026-12-28",
+  "compatibility_date": "2026-12-29",
   "pages_build_output_dir": "./public",
   "kv_namespaces": [
     {

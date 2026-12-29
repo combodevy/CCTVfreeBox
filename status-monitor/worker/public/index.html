@@ -370,14 +370,26 @@
       padding: 0 2px;
     }
 
+    .ch-mobile-note {
+      display: none;
+      font-size: 12px;
+      color: var(--warn);
+      margin-top: 3px;
+    }
+    .ch-mobile-note.down { color: var(--down); }
+
     @media (max-width: 740px) {
       .container { padding: 16px 12px 36px; }
       .row {
         grid-template-columns: 30px 1fr 56px 56px;
         padding: 10px 12px;
-        gap: 8px;
+        gap: 4px 8px;
       }
       .ch-detail, .bars { display: none; }
+      .ch-mobile-note.show {
+        display: block;
+        grid-column: 2 / 5;
+      }
       .sources { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
     }
   </style>
@@ -570,6 +582,7 @@
           return `<span class="bar-seg ${code}" title="${fmtTime(pt.ts)} ${label}"></span>`;
         }).join("");
 
+        const mobileNoteCls = ch.status !== "ok" && detail ? `show ${ch.status}` : "";
         return `<div class="row">
           <span class="ch-num">${String(ch.num).padStart(2, "0")}</span>
           <div class="ch-name-wrap">
@@ -580,6 +593,7 @@
           <div class="bars">${barHtml}</div>
           <span class="ch-latency">${ch.latencyMs ? ch.latencyMs + " ms" : ""}</span>
           <span class="ch-status ${ch.status}"><span class="mini-dot ${dotCls}"></span>${stText}</span>
+          ${mobileNoteCls ? `<div class="ch-mobile-note ${mobileNoteCls}">${escapeHtml(detail)}</div>` : ""}
         </div>`;
       }).join("");
     }

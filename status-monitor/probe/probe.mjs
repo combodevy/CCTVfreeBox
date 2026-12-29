@@ -57,7 +57,8 @@ export function loadChannelsFromCatalog(catalogPath = DEFAULT_CATALOG_PATH) {
   const src = fs.readFileSync(catalogPath, "utf8");
   const catMap = { "Channel.CAT_CCTV": "央视", "Channel.CAT_WEISHI": "卫视", "Channel.CAT_LOCAL": "地方" };
   const raw = [];
-  const re = /new\s+Channel\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(Channel\.CAT_[A-Z]+|"[^"]+")\s*\)/g;
+  // Matches both 3-arg and 4-arg Channel constructors: new Channel(name, url, cat[, group])
+  const re = /new\s+Channel\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(Channel\.CAT_[A-Z]+|"[^"]+")(?:\s*,\s*"[^"]*")?\s*\)/g;
   let m;
   while ((m = re.exec(src)) !== null) {
     const category = catMap[m[3]] || m[3].replace(/^"|"$/g, "");
@@ -106,7 +107,12 @@ async function timedFetch(url, { timeoutMs = 8000, headers = {}, method = "GET" 
     const latencyMs = Date.now() - start;
     return { ok: true, status: res.status, latencyMs, res };
   } catch (err) {
-    return { ok: false, status: 0, latencyMs: Date.now() - start, error: err.name === "AbortError" ? "超时" : String(err.message || err) };
+    return {
+      ok: false,
+      status: 0,
+      latencyMs: Date.now() - start,
+      error: err.name === "AbortError" ? "超时" : String(err.message || err),
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -118,7 +124,11 @@ async function detectProbeRegion() {
   const txt = (await r.res.text()).trim();
   const m = txt.match(/来自于：([^\r\n]+)/);
   const region = m ? m[1].replace(/\s+/g, " ").trim() : txt.slice(0, 48);
-  const isChina = region.includes("中国") && !region.includes("香港") && !region.includes("澳门") && !region.includes("台湾");
+  const isChina =
+    region.includes("中国") &&
+    !region.includes("香港") &&
+    !region.includes("澳门") &&
+    !region.includes("台湾");
   return { region, isChina };
 }
 
@@ -179,11 +189,16 @@ async function fetchYangshipinCatalog() {
   const r = await timedFetch("https://capi.yangshipin.cn/api/oms/pc/page/PG00000004", {
     headers: { referer: "https://www.yangshipin.cn/" },
   });
-  if (!r.ok || r.status !== 200) return { ok: false, latencyMs: r.latencyMs, map, error: r.error || `HTTP ${r.status}` };
+  if (!r.ok || r.status !== 200)
+    return { ok: false, latencyMs: r.latencyMs, map, error: r.error || `HTTP ${r.status}` };
   const raw = new Uint8Array(await r.res.arrayBuffer());
   function walk(buf) {
     let fs;
-    try { fs = parsePb(buf); } catch { return; }
+    try {
+      fs = parsePb(buf);
+    } catch {
+      return;
+    }
     const strs = {};
     for (const [fn, wt, val] of fs) {
       if (wt === "b") {
@@ -215,7 +230,8 @@ async function fetchGxtvCatalog() {
   const r = await timedFetch("https://api2019.gxtv.cn/memberApi/channel/channelList", {
     headers: { referer: "https://tv.gxtv.cn/" },
   });
-  if (!r.ok || r.status !== 200) return { ok: false, latencyMs: r.latencyMs, map, error: r.error || `HTTP ${r.status}` };
+  if (!r.ok || r.status !== 200)
+    return { ok: false, latencyMs: r.latencyMs, map, error: r.error || `HTTP ${r.status}` };
   const j = await r.res.json();
   for (const row of j?.data?.rows || []) {
     if (row.id) map.set(row.id, row);
@@ -228,12 +244,29 @@ async function fetchCztvCatalog() {
   const r = await timedFetch("https://p.cztv.com/api/paas/channel/tv", {
     headers: { referer: "https://www.cztv.com/liveTV" },
   });
-  if (!r.ok || r.status !== 200) return { ok: false, latencyMs: r.latencyMs, map, error: r.error || `HTTP ${r.status}` };
+  if (!r.ok || r.status !== 200)
+    return { ok: false, latencyMs: r.latencyMs, map, error: r.error || `HTTP ${r.status}` };
   const j = await r.res.json();
   for (const item of j?.content?.list || []) {
     if (item.station_code) map.set(String(item.station_code), item);
   }
   return { ok: map.size > 0, latencyMs: r.latencyMs, map };
+}
+
+async function fetchHebtvCatalog() {
+  const r = await timedFetch(
+    "https://api.cmc.hebrts.cn/cmsback/api/com/article/getArticleList?catalogId=32557&siteId=1",
+    { headers: { referer: "https://www.hebtv.com/" } }
+  );
+  if (!r.ok || r.status !== 200)
+    return { ok: false, latencyMs: r.latencyMs, list: [], error: r.error || `HTTP ${r.status}` };
+  try {
+    const j = await r.res.json();
+    const list = Array.isArray(j?.returnData?.news) ? j.returnData.news : [];
+    return { ok: j?.returnCode === "0000" && list.length > 0, latencyMs: r.latencyMs, list };
+  } catch {
+    return { ok: false, latencyMs: r.latencyMs, list: [], error: "JSON解析异常" };
+  }
 }
 
 async function probeCctvChannel(ch) {
@@ -278,7 +311,7 @@ async function probeYangshipinChannel(ch, yspCatalog, yspHomeOk) {
   if (!yspHomeOk) {
     return { status: "degraded", latencyMs: yspCatalog.latencyMs, detail: "目录正常但直播主页响应异常" };
   }
-  return { status: "ok", latencyMs: yspCatalog.latencyMs, detail: "官方目录有效 · 免登录 1080P" };
+  return { status: "ok", latencyMs: yspCatalog.latencyMs, detail: "官方目录有效 免登录 1080P" };
 }
 
 async function probeGxtvChannel(ch, gxtvCatalog) {
@@ -311,6 +344,110 @@ async function probeCztvChannel(ch, cztvCatalog) {
   return { status: "ok", latencyMs: r.latencyMs, detail: prog };
 }
 
+async function probeFjtvChannel(ch) {
+  const pageRes = await timedFetch(ch.url, { headers: { referer: "https://live.fjtv.net/" } });
+  if (!pageRes.ok || pageRes.status !== 200) {
+    return { status: "down", latencyMs: pageRes.latencyMs, detail: pageRes.error || `页面 HTTP ${pageRes.status}` };
+  }
+  const html = await pageRes.res.text();
+  const chId = html.match(/id=["']m2o_player["'][^>]*>([^<]+)</i)?.[1]?.trim();
+  if (!chId) {
+    return { status: "degraded", latencyMs: pageRes.latencyMs, detail: "未解析到福建台频道ID" };
+  }
+  const infoRes = await timedFetch(
+    `https://live.fjtv.net/m2o/channel/channel_info.php?channel_id=${encodeURIComponent(chId)}`,
+    { headers: { referer: ch.url } }
+  );
+  if (!infoRes.ok || infoRes.status !== 200) {
+    return { status: "down", latencyMs: infoRes.latencyMs, detail: `接口 HTTP ${infoRes.status || infoRes.error}` };
+  }
+  try {
+    const arr = await infoRes.res.json();
+    const info = Array.isArray(arr) ? arr[0] : null;
+    if (!info || !info.m3u8) {
+      return { status: "down", latencyMs: infoRes.latencyMs, detail: "官方未返回直播流地址" };
+    }
+    if (String(info.is_control) === "1") {
+      return { status: "degraded", latencyMs: infoRes.latencyMs, detail: "官方时段版权限制" };
+    }
+    const m3u8Url = String(info.m3u8).replace(/^http:\/\//i, "https://");
+    const streamRes = await timedFetch(m3u8Url, { headers: { referer: "https://live.fjtv.net/" } });
+    if (!streamRes.ok || streamRes.status !== 200) {
+      return { status: "down", latencyMs: streamRes.latencyMs, detail: `HLS 流 HTTP ${streamRes.status || streamRes.error}` };
+    }
+    const body = await streamRes.res.text();
+    if (!body.includes("#EXTM3U")) {
+      return { status: "degraded", latencyMs: streamRes.latencyMs, detail: "返回内容非标准 HLS" };
+    }
+    const prog = info.cur_program?.program ? `在播：${String(info.cur_program.program).slice(0, 20)}` : "HLS 流 200 正常";
+    return { status: "ok", latencyMs: streamRes.latencyMs, detail: prog };
+  } catch {
+    return { status: "degraded", latencyMs: infoRes.latencyMs, detail: "福建台接口解析异常" };
+  }
+}
+
+async function probeHebtvChannel(ch, hebtvCatalog) {
+  const idx = Number(new URL(ch.url).searchParams.get("index"));
+  if (!hebtvCatalog.ok) {
+    return { status: "down", latencyMs: hebtvCatalog.latencyMs, detail: `河北台目录异常(${hebtvCatalog.error})` };
+  }
+  const item = Number.isInteger(idx) ? hebtvCatalog.list[idx] : null;
+  if (!item || !item.videoId) {
+    return { status: "down", latencyMs: hebtvCatalog.latencyMs, detail: `频道索引 ${idx} 已下线` };
+  }
+  const pageRes = await timedFetch(ch.url, { headers: { referer: "https://www.hebtv.com/" } });
+  if (!pageRes.ok || pageRes.status !== 200) {
+    return { status: "down", latencyMs: pageRes.latencyMs, detail: pageRes.error || `页面 HTTP ${pageRes.status}` };
+  }
+  return { status: "ok", latencyMs: hebtvCatalog.latencyMs, detail: `官方信号源正常 (${item.title || "在播"})` };
+}
+
+async function probeSxrtvChannel(ch) {
+  const [pageRes, shotRes] = await Promise.all([
+    timedFetch(ch.url, { headers: { referer: "https://www.sxrtv.com/" } }),
+    timedFetch("https://livehhhttps.sxrtv.com/lsdream/q8RVWgs/screenshot.jpg", {
+      method: "HEAD",
+      headers: { referer: "https://www.sxrtv.com/" },
+    }),
+  ]);
+  if (!pageRes.ok || pageRes.status !== 200) {
+    return { status: "down", latencyMs: pageRes.latencyMs, detail: pageRes.error || `页面 HTTP ${pageRes.status}` };
+  }
+  const html = await pageRes.res.text();
+  if (!html.includes("q8RVWgs")) {
+    return { status: "degraded", latencyMs: pageRes.latencyMs, detail: "官网频道配置已变更" };
+  }
+  if (!shotRes.ok || shotRes.status !== 200) {
+    return { status: "degraded", latencyMs: shotRes.latencyMs, detail: `直播编码器异常 (${shotRes.status || shotRes.error})` };
+  }
+  return { status: "ok", latencyMs: shotRes.latencyMs, detail: "官方直播编码器在线" };
+}
+
+async function probeKankanewsChannel(ch) {
+  const r = await timedFetch(ch.url, { headers: { referer: "https://live.kankanews.com/" } });
+  if (!r.ok || r.status !== 200) {
+    return { status: "down", latencyMs: r.latencyMs, detail: r.error || `页面 HTTP ${r.status}` };
+  }
+  const html = await r.res.text();
+  const shortName = ch.name.replace(/^上海/, "");
+  if (!html.includes("__NUXT__") || !html.includes(shortName)) {
+    return { status: "degraded", latencyMs: r.latencyMs, detail: "SSR 页面未包含该频道条目" };
+  }
+  return { status: "ok", latencyMs: r.latencyMs, detail: "官方 SSR 频道页正常" };
+}
+
+async function probeGdtvChannel(ch) {
+  const r = await timedFetch(ch.url, { headers: { referer: "https://www.gdtv.cn/" } });
+  if (!r.ok || r.status !== 200) {
+    return { status: "down", latencyMs: r.latencyMs, detail: r.error || `页面 HTTP ${r.status}` };
+  }
+  const html = await r.res.text();
+  if (!html.includes("video.min.js") && !html.includes("gdtv")) {
+    return { status: "degraded", latencyMs: r.latencyMs, detail: "荔枝网页面结构异常" };
+  }
+  return { status: "ok", latencyMs: r.latencyMs, detail: "荔枝网直播页正常" };
+}
+
 async function probeGenericPage(ch) {
   const origin = new URL(ch.url).origin;
   const r = await timedFetch(ch.url, { headers: { referer: origin + "/" } });
@@ -341,8 +478,8 @@ async function runBrowserDeepVerify(channels, results) {
     console.warn("[PROBE] 未找到 Chrome/Chromium，已自动回退为 fast 模式");
     return false;
   }
-  const port = 9331;
-  const profileDir = path.join(__dirname, `.chrome_probe_${Date.now()}`);
+  const port = 9330 + (process.pid % 500);
+  const profileDir = path.join(__dirname, `.chrome_probe_${process.pid}_${Date.now()}`);
   const chrome = spawn(
     chromePath,
     [
@@ -377,7 +514,17 @@ async function runBrowserDeepVerify(channels, results) {
     if (!wsUrl) throw new Error("CDP 启动超时");
 
     const ws = new WebSocket(wsUrl);
-    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+    await new Promise((res, rej) => {
+      const t = setTimeout(() => rej(new Error("WebSocket 连接超时")), 8000);
+      ws.onopen = () => {
+        clearTimeout(t);
+        res();
+      };
+      ws.onerror = (e) => {
+        clearTimeout(t);
+        rej(e);
+      };
+    });
     let reqId = 0;
     const pending = new Map();
     const listeners = new Map();
@@ -386,15 +533,20 @@ async function runBrowserDeepVerify(channels, results) {
       if (m.id && pending.has(m.id)) {
         const p = pending.get(m.id);
         pending.delete(m.id);
+        clearTimeout(p.timer);
         m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result);
       } else if (m.method && listeners.has(m.method)) {
         for (const fn of listeners.get(m.method)) fn(m.params);
       }
     };
-    const send = (method, params = {}) =>
+    const send = (method, params = {}, timeoutMs = 12000) =>
       new Promise((resolve, reject) => {
         const id = ++reqId;
-        pending.set(id, { resolve, reject });
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`CDP ${method} 超时`));
+        }, timeoutMs);
+        pending.set(id, { resolve, reject, timer });
         ws.send(JSON.stringify({ id, method, params }));
       });
     const evalJs = (expr) =>
@@ -405,7 +557,7 @@ async function runBrowserDeepVerify(channels, results) {
     await send("Network.enable");
     await send("Runtime.enable");
 
-    // Deep-verify platforms whose stream tokens require JS/WASM execution
+    const resultByNum = new Map(results.map((r, i) => [r.num, i]));
     const targets = channels.filter(
       (c) =>
         c.url.includes("gdtv.cn") ||
@@ -425,34 +577,42 @@ async function runBrowserDeepVerify(channels, results) {
           if (base.endsWith(".m3u8")) m3u8s.push(u);
         },
       ]);
-      await send("Page.navigate", { url: "about:blank" });
-      await new Promise((r) => setTimeout(r, 120));
-      await send("Page.navigate", { url: ch.url });
+      try {
+        await send("Page.navigate", { url: "about:blank" });
+        await new Promise((r) => setTimeout(r, 120));
+        await send("Page.navigate", { url: ch.url });
 
-      const deadline = Date.now() + 6500;
-      let vid = null;
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 450));
-        vid = await evalJs(
-          `(() => { const v=document.querySelector('video'); return v?{w:v.videoWidth,h:v.videoHeight,rs:v.readyState}:null; })()`
-        ).catch(() => null);
-        if ((vid && vid.w > 0 && vid.rs >= 2) || m3u8s.length > 0) break;
-      }
-
-      const idx = ch.num - 1;
-      const lat = Date.now() - t0;
-      if (vid && vid.w > 0) {
-        results[idx] = { ...results[idx], status: "ok", latencyMs: lat, detail: `实测可播 ${vid.w}×${vid.h}` };
-      } else if (m3u8s.length > 0) {
-        const origin = new URL(ch.url).origin;
-        const r = await timedFetch(m3u8s[0], { headers: { referer: origin + "/", origin } });
-        if (r.ok && r.status === 200) {
-          results[idx] = { ...results[idx], status: "ok", latencyMs: lat, detail: "实测 HLS 流 200 可播" };
-        } else {
-          results[idx] = { ...results[idx], status: "degraded", latencyMs: lat, detail: `已取流但鉴权 ${r.status}` };
+        const deadline = Date.now() + 6500;
+        let vid = null;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 450));
+          vid = await evalJs(
+            `(() => { const v=document.querySelector('video'); return v?{w:v.videoWidth,h:v.videoHeight,rs:v.readyState}:null; })()`
+          ).catch(() => null);
+          if ((vid && vid.w > 0 && vid.rs >= 2) || m3u8s.length > 0) break;
         }
-      } else {
-        results[idx] = { ...results[idx], status: "down", latencyMs: lat, detail: "浏览器未捕获到直播流" };
+
+        const idx = resultByNum.get(ch.num);
+        if (idx === undefined) continue;
+        const lat = Date.now() - t0;
+        if (vid && vid.w > 0) {
+          results[idx] = { ...results[idx], status: "ok", latencyMs: lat, detail: `实测可播 ${vid.w}×${vid.h}` };
+        } else if (m3u8s.length > 0) {
+          const origin = new URL(ch.url).origin;
+          const r = await timedFetch(m3u8s[0], { headers: { referer: origin + "/", origin } });
+          if (r.ok && r.status === 200) {
+            results[idx] = { ...results[idx], status: "ok", latencyMs: lat, detail: "实测 HLS 流 200 可播" };
+          } else {
+            results[idx] = { ...results[idx], status: "degraded", latencyMs: lat, detail: `已取流但鉴权 ${r.status}` };
+          }
+        } else {
+          results[idx] = { ...results[idx], status: "down", latencyMs: lat, detail: "浏览器未捕获到直播流" };
+        }
+      } catch (err) {
+        const idx = resultByNum.get(ch.num);
+        if (idx !== undefined) {
+          results[idx] = { ...results[idx], status: "degraded", latencyMs: Date.now() - t0, detail: `深度探测超时(${err.message})` };
+        }
       }
     }
 
@@ -486,15 +646,20 @@ export async function runProbe(options = {}) {
   console.log(`[PROBE] 出口位置: ${region} (isChina=${isChina}) | 模式=${mode} | 频道数=${channels.length}`);
 
   if (!isChina && !options.allowOverseas) {
-    throw new Error(`当前探针出口位于非中国大陆(${region})，为防止广电锁区导致误报，已终止上报。本地调试可加 --allow-overseas`);
+    throw new Error(
+      `当前探针出口位于非中国大陆(${region})，为防止广电锁区导致误报，已终止上报。本地调试可加 --allow-overseas`
+    );
   }
 
   // Batch shared platform catalogs in parallel
-  const [yspCatalog, yspHome, gxtvCatalog, cztvCatalog] = await Promise.all([
+  const [yspCatalog, yspHome, gxtvCatalog, cztvCatalog, hebtvCatalog] = await Promise.all([
     fetchYangshipinCatalog(),
-    timedFetch("https://www.yangshipin.cn/tv/home?pid=600001801", { headers: { referer: "https://www.yangshipin.cn/" } }),
+    timedFetch("https://www.yangshipin.cn/tv/home?pid=600001801", {
+      headers: { referer: "https://www.yangshipin.cn/" },
+    }),
     fetchGxtvCatalog(),
     fetchCztvCatalog(),
+    fetchHebtvCatalog(),
   ]);
   const yspHomeOk = yspHome.ok && yspHome.status === 200;
 
@@ -504,6 +669,11 @@ export async function runProbe(options = {}) {
     else if (ch.url.includes("yangshipin.cn")) res = await probeYangshipinChannel(ch, yspCatalog, yspHomeOk);
     else if (ch.url.includes("gxtv.cn")) res = await probeGxtvChannel(ch, gxtvCatalog);
     else if (ch.url.includes("cztv.com")) res = await probeCztvChannel(ch, cztvCatalog);
+    else if (ch.url.includes("fjtv.net")) res = await probeFjtvChannel(ch);
+    else if (ch.url.includes("hebtv.com") || ch.url.includes("hebrts.cn")) res = await probeHebtvChannel(ch, hebtvCatalog);
+    else if (ch.url.includes("sxrtv.com")) res = await probeSxrtvChannel(ch);
+    else if (ch.url.includes("kankanews.com")) res = await probeKankanewsChannel(ch);
+    else if (ch.url.includes("gdtv.cn")) res = await probeGdtvChannel(ch);
     else res = await probeGenericPage(ch);
     return {
       num: ch.num,
