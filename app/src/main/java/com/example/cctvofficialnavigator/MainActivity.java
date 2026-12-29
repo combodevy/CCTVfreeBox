@@ -17,6 +17,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.GestureDetector;
@@ -90,15 +91,16 @@ public final class MainActivity extends Activity {
     private static final String KEY_LAST_CHANNEL_URL = "last_channel_url";
     private static final String KEY_FAVORITE_URLS = "favorite_channel_urls_v1";
     private static final String KEY_ASPECT_MODE = "aspect_mode_v1";
+    private static final String KEY_REVERSE_UP_DOWN = "reverse_up_down_v1";
     private static final String SAVED_CHANNEL_INDEX = "channel_index";
 
     private static final long CHANNEL_HINT_DURATION_MS = 2800L;
     private static final long STATUS_HINT_DURATION_MS = 2400L;
     private static final long DRAWER_AUTO_HIDE_MS = 9000L;
-    private static final long CONTROL_BAR_AUTO_HIDE_MS = 4500L;
+    private static final long CONTROL_BAR_AUTO_HIDE_MS = 5000L;
     private static final long LOADING_MAX_WAIT_MS = 6500L;
     private static final long DOUBLE_BACK_EXIT_MS = 2000L;
-    private static final long CHANNEL_ZAP_DEBOUNCE_MS = 360L;
+    private static final long CHANNEL_ZAP_DEBOUNCE_MS = 420L;
     private static final long EXO_BUFFER_WATCHDOG_MS = 16000L;
     private static final long EXO_BACKGROUND_RESYNC_MS = 8000L;
     private static final int DRAWER_PAGE_STEP = 7;
@@ -304,6 +306,7 @@ public final class MainActivity extends Activity {
     private TextView btnCtrlReload;
     private TextView btnCtrlFav;
     private TextView btnCtrlAspect;
+    private TextView btnCtrlKeyDir;
     private TextView[] controlButtons;
     private boolean controlBarVisible = false;
     private boolean controlBarKeyboardNav = false;
@@ -324,6 +327,8 @@ public final class MainActivity extends Activity {
     private boolean channelListVisible = false;
     private boolean drawerOkLongPressed = false;
     private boolean drawerOkDownSeen = false;
+    private boolean fullscreenOkLongPressed = false;
+    private boolean fullscreenOkDownSeen = false;
 
     // 居中数字直跳卡片
     private LinearLayout numberInputBox;
@@ -332,11 +337,14 @@ public final class MainActivity extends Activity {
 
     // 频道与偏好状态
     private int channelIndex = 0;
+    private int previewChannelIndex = -1;
     private int lastCommittedChannelIndex = -1;
     private int previousChannelIndex = -1;
     private int channelSwitchCount = 0;
     private int aspectMode = ASPECT_FIT;
+    private boolean reverseUpDown = false;
     private boolean isTvDevice = false;
+    private boolean useLargeTvUi = false;
     private long lastBackPressTimeMs = 0L;
     private final Set<String> favoriteUrls = new LinkedHashSet<>();
 
@@ -351,6 +359,7 @@ public final class MainActivity extends Activity {
     private Runnable exoBufferWatchdogRunnable;
     private Runnable exoRecoveryRunnable;
     private Runnable drawerOkLongPressRunnable;
+    private Runnable fullscreenOkLongPressRunnable;
 
     private GestureDetector gestureDetector;
     private List<Integer> sortedChannelIndices;
@@ -410,11 +419,13 @@ public final class MainActivity extends Activity {
         }
 
         isTvDevice = detectTvDevice();
+        Configuration cfg = getResources().getConfiguration();
+        useLargeTvUi = isTvDevice || cfg.screenWidthDp >= 820;
         setContentView(R.layout.activity_main);
         bindViews();
         loadPersistedPreferences(savedInstanceState);
         setupActionButtons();
-        applyAdaptiveHints();
+        applyAdaptiveHintsAndSizing();
 
         rootContainer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
@@ -472,16 +483,17 @@ public final class MainActivity extends Activity {
 
         quickControlContainer = findViewById(R.id.quick_control_container);
         quickControlBar = findViewById(R.id.quick_control_bar);
-        btnCtrlChannels = findViewById(R.id.btn_ctrl_channels);
-        btnCtrlPrev = findViewById(R.id.btn_ctrl_prev);
-        btnCtrlNext = findViewById(R.id.btn_ctrl_next);
-        btnCtrlLast = findViewById(R.id.btn_ctrl_last);
         btnCtrlReload = findViewById(R.id.btn_ctrl_reload);
+        btnCtrlChannels = findViewById(R.id.btn_ctrl_channels);
+        btnCtrlLast = findViewById(R.id.btn_ctrl_last);
         btnCtrlFav = findViewById(R.id.btn_ctrl_fav);
         btnCtrlAspect = findViewById(R.id.btn_ctrl_aspect);
+        btnCtrlKeyDir = findViewById(R.id.btn_ctrl_keydir);
+        btnCtrlPrev = findViewById(R.id.btn_ctrl_prev);
+        btnCtrlNext = findViewById(R.id.btn_ctrl_next);
         controlButtons = new TextView[] {
-                btnCtrlChannels, btnCtrlPrev, btnCtrlNext, btnCtrlLast,
-                btnCtrlReload, btnCtrlFav, btnCtrlAspect
+                btnCtrlReload, btnCtrlChannels, btnCtrlLast, btnCtrlFav,
+                btnCtrlAspect, btnCtrlKeyDir, btnCtrlPrev, btnCtrlNext
         };
 
         channelDrawer = findViewById(R.id.channel_drawer);
@@ -505,6 +517,7 @@ public final class MainActivity extends Activity {
         if (aspectMode < ASPECT_FIT || aspectMode > ASPECT_STRETCH) {
             aspectMode = ASPECT_FIT;
         }
+        reverseUpDown = prefs.getBoolean(KEY_REVERSE_UP_DOWN, false);
 
         // 加载收藏频道列表（按 officialUrl 持久化，增删频道永不串台）
         favoriteUrls.clear();
@@ -556,9 +569,16 @@ public final class MainActivity extends Activity {
                 .apply();
     }
 
-    private void applyAdaptiveHints() {
+    private void applyAdaptiveHintsAndSizing() {
+        if (useLargeTvUi && channelDrawer != null) {
+            ViewGroup.LayoutParams lp = channelDrawer.getLayoutParams();
+            if (lp != null) {
+                lp.width = dpToPx(388);
+                channelDrawer.setLayoutParams(lp);
+            }
+        }
         if (isTvDevice) {
-            loadingControlsHint.setText("▲ ▼ 换台    OK 频道列表    0-9 数字直跳    菜单 更多操作    ◀ 回看    ▶ 刷新");
+            loadingControlsHint.setText("▲ ▼ 换台    OK 频道列表    ▶ / 长按OK 快捷栏    ◀ 回看上台    0-9 数字直跳");
             channelDrawerHint.setText("◀▶ 分类   ▲▼ 选台   OK 播放   长按OK/菜单 收藏   返回 关闭");
         } else {
             loadingControlsHint.setText("上下滑动换台    点左侧打开频道列表    点中右侧呼出控制栏    双击刷新");
@@ -566,30 +586,31 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void toggleReverseUpDown() {
+        reverseUpDown = !reverseUpDown;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_REVERSE_UP_DOWN, reverseUpDown)
+                .apply();
+        showStatusToast(reverseUpDown ? "换台按键：▲ 下一台 / ▼ 上一台" : "换台按键：▲ 上一台 / ▼ 下一台");
+    }
+
     private void setupActionButtons() {
         loadingActionButtons[0].setOnClickListener(v -> reloadCurrentChannel());
         loadingActionButtons[1].setOnClickListener(v -> switchToPreviousChannel());
         loadingActionButtons[2].setOnClickListener(v -> switchRelativeChannelImmediate(1));
 
+        btnCtrlReload.setOnClickListener(v -> {
+            hideQuickControlBar();
+            reloadCurrentChannel();
+        });
         btnCtrlChannels.setOnClickListener(v -> {
             hideQuickControlBar();
             showChannelList();
         });
-        btnCtrlPrev.setOnClickListener(v -> {
-            hideQuickControlBar();
-            switchRelativeChannelDebounced(-1);
-        });
-        btnCtrlNext.setOnClickListener(v -> {
-            hideQuickControlBar();
-            switchRelativeChannelDebounced(1);
-        });
         btnCtrlLast.setOnClickListener(v -> {
             hideQuickControlBar();
             switchToPreviousChannel();
-        });
-        btnCtrlReload.setOnClickListener(v -> {
-            hideQuickControlBar();
-            reloadCurrentChannel();
         });
         btnCtrlFav.setOnClickListener(v -> {
             toggleFavoriteForIndex(channelIndex);
@@ -600,6 +621,19 @@ public final class MainActivity extends Activity {
             cycleAspectMode();
             refreshQuickControlLabels();
             resetControlBarAutoHide();
+        });
+        btnCtrlKeyDir.setOnClickListener(v -> {
+            toggleReverseUpDown();
+            refreshQuickControlLabels();
+            resetControlBarAutoHide();
+        });
+        btnCtrlPrev.setOnClickListener(v -> {
+            hideQuickControlBar();
+            switchRelativeChannelDebounced(-1);
+        });
+        btnCtrlNext.setOnClickListener(v -> {
+            hideQuickControlBar();
+            switchRelativeChannelDebounced(1);
         });
     }
 
@@ -755,6 +789,7 @@ public final class MainActivity extends Activity {
         boolean fav = isFavoriteChannel(channelIndex);
         btnCtrlFav.setText(fav ? "★ 已收藏" : "☆ 收藏");
         btnCtrlAspect.setText("比例 " + getAspectModeName());
+        btnCtrlKeyDir.setText(reverseUpDown ? "按键 ▲加▼减" : "按键 ▲减▼加");
         btnCtrlLast.setAlpha((previousChannelIndex >= 0 && previousChannelIndex != channelIndex) ? 1f : 0.55f);
     }
 
@@ -1287,7 +1322,7 @@ public final class MainActivity extends Activity {
                     loadingStatusText.setText("网络连接失败 (" + errCode + ")，请选择重试或切换频道");
                     showLoadingActionBar();
                 } else {
-                    showStatusToast("网络加载失败，按 ▶ 或双击刷新重试");
+                    showStatusToast("网络加载失败，按 ▶+OK 或双击刷新重试");
                 }
             }
 
@@ -1885,24 +1920,52 @@ public final class MainActivity extends Activity {
 
     // ==================== 极速防抖换台与频道加载 ====================
 
-    private int getRelativeChannelIndex(int delta) {
+    private int getRelativeChannelIndexFrom(int baseIdx, int delta) {
         if (sortedChannelIndices == null || sortedChannelIndices.isEmpty()) {
-            return normalizeChannelIndex(channelIndex + delta);
+            return normalizeChannelIndex(baseIdx + delta);
         }
-        int curPos = sortedChannelIndices.indexOf(channelIndex);
+        int curPos = sortedChannelIndices.indexOf(baseIdx);
         if (curPos < 0) curPos = 0;
         int count = sortedChannelIndices.size();
         int nextPos = ((curPos + delta) % count + count) % count;
         return sortedChannelIndices.get(nextPos);
     }
 
+    private void cancelZapPreview(boolean showKeepHint) {
+        if (pendingZapRunnable != null) {
+            handler.removeCallbacks(pendingZapRunnable);
+            pendingZapRunnable = null;
+        }
+        previewChannelIndex = -1;
+        if (showKeepHint && !loadingOverlayVisible) {
+            Channel cur = ChannelCatalog.CHANNELS.get(channelIndex);
+            showChannelHint(cur.name, getDisplayNumberForIndex(channelIndex),
+                    "保持当前频道  " + lastKnownQualityLabel);
+        }
+    }
+
+    private void confirmZapPreviewImmediately() {
+        if (previewChannelIndex < 0) return;
+        int targetIdx = previewChannelIndex;
+        if (pendingZapRunnable != null) {
+            handler.removeCallbacks(pendingZapRunnable);
+            pendingZapRunnable = null;
+        }
+        previewChannelIndex = -1;
+        if (targetIdx != channelIndex || loadingOverlayVisible) {
+            commitLoadChannel(targetIdx, false, null);
+        }
+    }
+
     /**
-     * 连按上下键 / 上下滑动防抖换台：
-     * 0ms 立刻刷新遮罩台号与台名（视觉瞬间响应），360ms 无后续连按后再真正发起网页请求，
-     * 且保持 previousChannelIndex 始终指向真正看过的上一台，不被中间路过的频道污染。
+     * 「零黑屏」连按预览换台：
+     * - 正在正常播放时连按 ▲/▼ 或上下滑动：绝不立刻黑屏遮盖当前画面，只在左上角实时滚动预览目标频道；
+     *   停手 420ms 后再真正切台，按 OK 可不等 420ms 立即切，按回当前台或按返回则零中断取消；
+     * - 正在加载/报错遮罩中换台：直接原地刷新遮罩上的目标频道名并防抖提交。
      */
     private void switchRelativeChannelDebounced(int delta) {
-        int nextIdx = getRelativeChannelIndex(delta);
+        int baseIdx = previewChannelIndex >= 0 ? previewChannelIndex : channelIndex;
+        int nextIdx = getRelativeChannelIndexFrom(baseIdx, delta);
         if (pendingZapRunnable != null) {
             handler.removeCallbacks(pendingZapRunnable);
             pendingZapRunnable = null;
@@ -1911,19 +1974,28 @@ public final class MainActivity extends Activity {
         hideQuickControlBar();
         if (channelListVisible) hideChannelList();
 
-        channelIndex = nextIdx;
+        // 正常观看时连按又按回了当前正在播的台：直接取消切台，一帧不中断
+        if (!loadingOverlayVisible && nextIdx == channelIndex) {
+            cancelZapPreview(true);
+            return;
+        }
+
+        previewChannelIndex = nextIdx;
         Channel previewCh = ChannelCatalog.CHANNELS.get(nextIdx);
         int displayNum = getDisplayNumberForIndex(nextIdx);
 
-        // 取消正在进行的旧任务与旧提示
-        channelHintBox.animate().cancel();
-        channelHintBox.setVisibility(View.GONE);
-        showLoadingOverlay(previewCh, displayNum, "正在切换至 " + previewCh.name + "...");
+        if (loadingOverlayVisible) {
+            showLoadingOverlay(previewCh, displayNum, "即将切换至 " + previewCh.name + "...");
+        } else {
+            showChannelHint(previewCh.name, displayNum,
+                    isTvDevice ? "即将切换   OK 立即切   返回 取消" : "松手即切换");
+        }
 
         final int targetIdx = nextIdx;
         pendingZapRunnable = () -> {
             pendingZapRunnable = null;
-            if (!isDestroyed) {
+            previewChannelIndex = -1;
+            if (!isDestroyed && (targetIdx != channelIndex || loadingOverlayVisible)) {
                 commitLoadChannel(targetIdx, false, null);
             }
         };
@@ -1931,15 +2003,18 @@ public final class MainActivity extends Activity {
     }
 
     private void switchRelativeChannelImmediate(int delta) {
-        int nextIdx = getRelativeChannelIndex(delta);
+        int baseIdx = previewChannelIndex >= 0 ? previewChannelIndex : channelIndex;
+        int nextIdx = getRelativeChannelIndexFrom(baseIdx, delta);
         commitLoadChannel(nextIdx, false, null);
     }
 
     private void reloadCurrentChannel() {
+        cancelZapPreview(false);
         commitLoadChannel(channelIndex, true, "正在刷新官方直播信号...");
     }
 
     private void switchToPreviousChannel() {
+        cancelZapPreview(false);
         if (previousChannelIndex >= 0 && previousChannelIndex != channelIndex) {
             commitLoadChannel(previousChannelIndex, false, null);
         } else {
@@ -1955,7 +2030,11 @@ public final class MainActivity extends Activity {
         exoBufferWatchdogRunnable = null;
         exoRecoveryRunnable = null;
         drawerOkLongPressRunnable = null;
+        fullscreenOkLongPressRunnable = null;
         numberInputTimeoutRunnable = null;
+        previewChannelIndex = -1;
+        fullscreenOkDownSeen = false;
+        fullscreenOkLongPressed = false;
     }
 
     private void cleanupWebViewBeforeSwitch() {
@@ -2386,6 +2465,7 @@ public final class MainActivity extends Activity {
         return mapDigitKeyCode(code) >= 0
                 || isConfirmKey(code)
                 || code == KeyEvent.KEYCODE_BACK
+                || code == KeyEvent.KEYCODE_DEL
                 || code == KeyEvent.KEYCODE_DPAD_LEFT
                 || code == KeyEvent.KEYCODE_DPAD_RIGHT
                 || code == KeyEvent.KEYCODE_DPAD_UP
@@ -2410,11 +2490,21 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void moveDrawerSelection(int delta) {
+    private void cancelFullscreenOkLongPress() {
+        if (fullscreenOkLongPressRunnable != null) {
+            handler.removeCallbacks(fullscreenOkLongPressRunnable);
+            fullscreenOkLongPressRunnable = null;
+        }
+    }
+
+    private void moveDrawerSelection(int delta, boolean immediateScroll) {
+        cancelDrawerOkLongPress();
+        drawerOkDownSeen = false;
+        drawerOkLongPressed = false;
         int n = visibleDrawerIndices.size();
         if (n <= 0) return;
         selectedListIndex = ((selectedListIndex + delta) % n + n) % n;
-        updateListHighlight(true);
+        updateListHighlight(!immediateScroll);
         resetDrawerAutoHide();
     }
 
@@ -2445,13 +2535,24 @@ public final class MainActivity extends Activity {
         int action = event.getAction();
         // 统一消费 ACTION_UP，避免松手按键透传给底层 WebView 或系统触发二次行为
         if (action == KeyEvent.ACTION_UP) {
-            if (channelListVisible && isConfirmKey(code)) {
-                cancelDrawerOkLongPress();
-                boolean shouldSelect = drawerOkDownSeen && !drawerOkLongPressed;
-                drawerOkDownSeen = false;
-                drawerOkLongPressed = false;
-                if (shouldSelect) {
-                    selectChannelFromList();
+            if (isConfirmKey(code)) {
+                if (channelListVisible && drawerOkDownSeen) {
+                    cancelDrawerOkLongPress();
+                    boolean shouldSelect = !drawerOkLongPressed;
+                    drawerOkDownSeen = false;
+                    drawerOkLongPressed = false;
+                    if (shouldSelect) {
+                        selectChannelFromList();
+                    }
+                } else if (fullscreenOkDownSeen) {
+                    cancelFullscreenOkLongPress();
+                    boolean shouldOpenDrawer = !fullscreenOkLongPressed
+                            && !channelListVisible && !controlBarVisible && !loadingActionBarVisible;
+                    fullscreenOkDownSeen = false;
+                    fullscreenOkLongPressed = false;
+                    if (shouldOpenDrawer) {
+                        showChannelList();
+                    }
                 }
             }
             return true;
@@ -2461,14 +2562,26 @@ public final class MainActivity extends Activity {
         }
 
         int repeat = event.getRepeatCount();
+        if (!isConfirmKey(code)) {
+            cancelFullscreenOkLongPress();
+            fullscreenOkDownSeen = false;
+            fullscreenOkLongPressed = false;
+        }
 
-        // 1. 数字键 0-9（含 NUMPAD）：智能数字直跳
+        // 1. 数字键 0-9（含 NUMPAD）及退格修正：智能数字直跳
         int digit = mapDigitKeyCode(code);
         if (digit >= 0) {
             if (repeat == 0) {
+                cancelZapPreview(false);
                 if (channelListVisible) hideChannelList();
                 if (controlBarVisible) hideQuickControlBar();
                 handleNumberInput(digit);
+            }
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_DEL) {
+            if (repeat == 0 && pendingNumber.length() > 0) {
+                handleNumberBackspace();
             }
             return true;
         }
@@ -2477,6 +2590,10 @@ public final class MainActivity extends Activity {
         if (isConfirmKey(code)) {
             if (pendingNumber.length() > 0) {
                 if (repeat == 0) confirmPendingNumberImmediately();
+                return true;
+            }
+            if (previewChannelIndex >= 0) {
+                if (repeat == 0) confirmZapPreviewImmediately();
                 return true;
             }
             if (channelListVisible) {
@@ -2497,26 +2614,43 @@ public final class MainActivity extends Activity {
                 }
                 return true;
             }
-            if (repeat > 0) return true;
             if (controlBarVisible) {
-                if (selectedControlIndex >= 0 && selectedControlIndex < controlButtons.length) {
+                if (repeat == 0 && selectedControlIndex >= 0 && selectedControlIndex < controlButtons.length) {
                     controlButtons[selectedControlIndex].performClick();
                 }
                 return true;
             }
             if (loadingActionBarVisible) {
-                if (selectedLoadingActionIndex >= 0 && selectedLoadingActionIndex < loadingActionButtons.length) {
+                if (repeat == 0 && selectedLoadingActionIndex >= 0
+                        && selectedLoadingActionIndex < loadingActionButtons.length) {
                     loadingActionButtons[selectedLoadingActionIndex].performClick();
                 }
                 return true;
             }
-            showChannelList();
+            // 全屏观看态：短按 OK 打开频道列表，长按 OK (480ms) 呼出底部快捷控制栏（兼容无菜单键极简遥控器）
+            if (repeat == 0) {
+                fullscreenOkDownSeen = true;
+                fullscreenOkLongPressed = false;
+                cancelFullscreenOkLongPress();
+                fullscreenOkLongPressRunnable = () -> {
+                    fullscreenOkLongPressRunnable = null;
+                    if (!channelListVisible && !controlBarVisible && !loadingActionBarVisible) {
+                        fullscreenOkLongPressed = true;
+                        showQuickControlBar(true);
+                    }
+                };
+                handler.postDelayed(fullscreenOkLongPressRunnable, 480L);
+            }
             return true;
         }
 
-        // 3. 返回键：依次收起控制栏 -> 抽屉 -> 取消数字输入 -> 退出网页全屏 -> 双击防误退
+        // 3. 返回键：依次取消换台预览 -> 收起控制栏 -> 抽屉 -> 取消数字输入 -> 退出网页全屏 -> 双击防误退
         if (code == KeyEvent.KEYCODE_BACK) {
             if (repeat > 0) return true;
+            if (previewChannelIndex >= 0) {
+                cancelZapPreview(true);
+                return true;
+            }
             if (controlBarVisible) {
                 hideQuickControlBar();
                 return true;
@@ -2563,7 +2697,7 @@ public final class MainActivity extends Activity {
             return true;
         }
 
-        // 5. 右键
+        // 5. 右键：抽屉中切下分类；观看时呼出快捷控制栏（默认高亮「刷新」，防误触刷黑且兼容无菜单键极简遥控器）
         if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
             if (channelListVisible) {
                 if (repeat == 0) {
@@ -2578,7 +2712,8 @@ public final class MainActivity extends Activity {
             } else if (loadingActionBarVisible) {
                 moveLoadingActionSelection(1);
             } else if (repeat == 0) {
-                reloadCurrentChannel();
+                cancelZapPreview(false);
+                showQuickControlBar(true);
             }
             return true;
         }
@@ -2590,10 +2725,11 @@ public final class MainActivity extends Activity {
             if (pendingNumber.length() > 0) clearNumberInput();
             if (channelListVisible) {
                 int step = (code == KeyEvent.KEYCODE_DPAD_UP) ? -1 : -DRAWER_PAGE_STEP;
-                moveDrawerSelection(step);
+                moveDrawerSelection(step, repeat > 0 || Math.abs(step) > 1);
             } else {
                 if (controlBarVisible) hideQuickControlBar();
-                switchRelativeChannelDebounced(-1);
+                int delta = (code == KeyEvent.KEYCODE_DPAD_UP && reverseUpDown) ? 1 : -1;
+                switchRelativeChannelDebounced(delta);
             }
             return true;
         }
@@ -2605,15 +2741,16 @@ public final class MainActivity extends Activity {
             if (pendingNumber.length() > 0) clearNumberInput();
             if (channelListVisible) {
                 int step = (code == KeyEvent.KEYCODE_DPAD_DOWN) ? 1 : DRAWER_PAGE_STEP;
-                moveDrawerSelection(step);
+                moveDrawerSelection(step, repeat > 0 || Math.abs(step) > 1);
             } else {
                 if (controlBarVisible) hideQuickControlBar();
-                switchRelativeChannelDebounced(1);
+                int delta = (code == KeyEvent.KEYCODE_DPAD_DOWN && reverseUpDown) ? -1 : 1;
+                switchRelativeChannelDebounced(delta);
             }
             return true;
         }
 
-        // 8. 菜单键：抽屉中收藏当前高亮频道；观看时呼出/收起快捷控制栏
+        // 8. 菜单键：抽屉中收藏当前高亮台；报错栏中打开抽屉另选台；观看时呼出/收起快捷控制栏
         if (code == KeyEvent.KEYCODE_MENU) {
             if (repeat > 0) return true;
             if (channelListVisible) {
@@ -2621,9 +2758,12 @@ public final class MainActivity extends Activity {
                     toggleFavoriteForIndex(visibleDrawerIndices.get(selectedListIndex));
                     resetDrawerAutoHide();
                 }
+            } else if (loadingActionBarVisible) {
+                showChannelList();
             } else if (controlBarVisible) {
                 hideQuickControlBar();
             } else {
+                cancelZapPreview(false);
                 showQuickControlBar(true);
             }
             return true;
@@ -3096,6 +3236,9 @@ public final class MainActivity extends Activity {
     }
 
     private void switchDrawerCategory(int delta) {
+        cancelDrawerOkLongPress();
+        drawerOkDownSeen = false;
+        drawerOkLongPressed = false;
         int n = DRAWER_CATEGORIES.length;
         selectedCategoryIndex = ((selectedCategoryIndex + delta) % n + n) % n;
         renderCategoryTabs();
@@ -3106,15 +3249,30 @@ public final class MainActivity extends Activity {
     private void renderCategoryTabs() {
         if (channelCategoryTabs == null) return;
         channelCategoryTabs.removeAllViews();
-        int padH = dpToPx(6);
-        int padV = dpToPx(5);
-        int gap = dpToPx(5);
+        int padH = dpToPx(5);
+        int padV = dpToPx(useLargeTvUi ? 7 : 5);
+        int gap = dpToPx(4);
+
+        // 左侧 ◀ 方向引导标（点击或遥控器左键切上一分类）
+        TextView leftArrow = new TextView(this);
+        leftArrow.setText("◀");
+        leftArrow.setTextSize(10);
+        leftArrow.setTextColor(Color.parseColor("#80FBBF24"));
+        leftArrow.setGravity(Gravity.CENTER);
+        leftArrow.setPadding(dpToPx(2), padV, dpToPx(5), padV);
+        leftArrow.setClickable(true);
+        leftArrow.setOnClickListener(v -> {
+            switchDrawerCategory(-1);
+            resetDrawerAutoHide();
+        });
+        channelCategoryTabs.addView(leftArrow);
+
         for (int i = 0; i < DRAWER_CATEGORIES.length; i++) {
             final int catIdx = i;
             boolean active = (i == selectedCategoryIndex);
             TextView tab = new TextView(this);
             tab.setText(DRAWER_CATEGORIES[i]);
-            tab.setTextSize(12);
+            tab.setTextSize(useLargeTvUi ? 13 : 12);
             tab.setSingleLine(true);
             tab.setGravity(Gravity.CENTER);
             tab.setPadding(padH, padV, padH, padV);
@@ -3141,6 +3299,20 @@ public final class MainActivity extends Activity {
             });
             channelCategoryTabs.addView(tab);
         }
+
+        // 右侧 ▶ 方向引导标（点击或遥控器右键切下一分类）
+        TextView rightArrow = new TextView(this);
+        rightArrow.setText("▶");
+        rightArrow.setTextSize(10);
+        rightArrow.setTextColor(Color.parseColor("#80FBBF24"));
+        rightArrow.setGravity(Gravity.CENTER);
+        rightArrow.setPadding(dpToPx(5), padV, dpToPx(2), padV);
+        rightArrow.setClickable(true);
+        rightArrow.setOnClickListener(v -> {
+            switchDrawerCategory(1);
+            resetDrawerAutoHide();
+        });
+        channelCategoryTabs.addView(rightArrow);
     }
 
     private void addDrawerGroupHeader(String groupName) {
@@ -3169,8 +3341,10 @@ public final class MainActivity extends Activity {
         boolean showLocalGroups = Channel.CAT_LOCAL.equals(activeCat);
 
         int padH = dpToPx(12);
-        int padV = dpToPx(10);
+        int padV = dpToPx(useLargeTvUi ? 12 : 10);
         int rowGap = dpToPx(3);
+        float numSp = useLargeTvUi ? 14f : 13f;
+        float nameSp = useLargeTvUi ? 16.5f : 14.5f;
         String lastGroup = "";
 
         for (int i = 0; i < sortedChannelIndices.size(); i++) {
@@ -3208,14 +3382,16 @@ public final class MainActivity extends Activity {
 
             TextView numTv = new TextView(this);
             numTv.setText(String.format(Locale.ROOT, "%02d", i + 1));
-            numTv.setTextSize(13);
+            numTv.setTextSize(numSp);
             numTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            numTv.setMinWidth(dpToPx(28));
+            numTv.setMinWidth(dpToPx(useLargeTvUi ? 32 : 28));
 
             TextView nameTv = new TextView(this);
             nameTv.setText(ch.name);
-            nameTv.setTextSize(14.5f);
+            nameTv.setTextSize(nameSp);
             nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+            nameTv.setMarqueeRepeatLimit(-1);
             LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             nameLp.leftMargin = dpToPx(6);
@@ -3281,6 +3457,7 @@ public final class MainActivity extends Activity {
             numTv.setTextColor(Color.parseColor("#CC0B0F19"));
             nameTv.setTextColor(Color.parseColor("#FF0B0F19"));
             nameTv.setTypeface(null, Typeface.BOLD);
+            nameTv.setSelected(true);
             liveTv.setTextColor(Color.parseColor("#FF065F46"));
             favTv.setTextColor(Color.parseColor(isFav ? "#FF0B0F19" : "#800B0F19"));
         } else {
@@ -3288,12 +3465,14 @@ public final class MainActivity extends Activity {
             numTv.setTextColor(Color.parseColor("#80FBBF24"));
             nameTv.setTextColor(Color.parseColor("#EBFFFFFF"));
             nameTv.setTypeface(null, Typeface.NORMAL);
+            nameTv.setSelected(false);
             liveTv.setTextColor(Color.parseColor("#FF34D399"));
             favTv.setTextColor(Color.parseColor(isFav ? "#FFFBBF24" : "#4DFFFFFF"));
         }
     }
 
     private void showChannelList() {
+        cancelZapPreview(false);
         hideQuickControlBar();
         handler.removeCallbacks(hideChannelHint);
         channelHintBox.animate().cancel();
@@ -3406,18 +3585,22 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void handleNumberInput(int digit) {
+    private void handleNumberBackspace() {
+        if (pendingNumber.length() <= 1) {
+            clearNumberInput();
+            return;
+        }
+        pendingNumber.deleteCharAt(pendingNumber.length() - 1);
+        refreshNumberInputPreview();
+    }
+
+    private void refreshNumberInputPreview() {
         if (sortedChannelIndices == null) buildSortedChannelList();
         if (numberInputTimeoutRunnable != null) {
             handler.removeCallbacks(numberInputTimeoutRunnable);
         }
         int totalChannels = sortedChannelIndices.size();
         int maxDigits = Math.max(2, String.valueOf(totalChannels).length());
-        if (pendingNumber.length() >= maxDigits) {
-            pendingNumber.setLength(0);
-        }
-        pendingNumber.append(digit);
-
         String numStr = pendingNumber.toString();
         int parsed = Integer.parseInt(numStr);
         numberInputHint.setText(numStr);
@@ -3442,6 +3625,17 @@ public final class MainActivity extends Activity {
 
         numberInputTimeoutRunnable = this::confirmPendingNumberImmediately;
         handler.postDelayed(numberInputTimeoutRunnable, delayMs);
+    }
+
+    private void handleNumberInput(int digit) {
+        if (sortedChannelIndices == null) buildSortedChannelList();
+        int totalChannels = sortedChannelIndices.size();
+        int maxDigits = Math.max(2, String.valueOf(totalChannels).length());
+        if (pendingNumber.length() >= maxDigits) {
+            pendingNumber.setLength(0);
+        }
+        pendingNumber.append(digit);
+        refreshNumberInputPreview();
     }
 
     private void jumpToChannelNumber(int num) {

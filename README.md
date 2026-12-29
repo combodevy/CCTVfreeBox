@@ -51,16 +51,16 @@
 
 | 操作 | 遥控器按键 | 触屏手势 |
 |------|------------|----------|
-| 上一台 / 下一台（连按防抖预览） | `▲` / `▼`、`频道-` / `频道+`、`PageUp` / `PageDown` | 全屏下滑 / 上滑 |
-| 打开频道列表（含收藏与地方分省） | `OK` / `Enter` | 点击屏幕左侧 1/3 |
-| 呼出底部快捷控制栏（换台/收藏/画幅） | `菜单`（观看时） | 点击屏幕中右侧 2/3 |
-| 抽屉内切换分类（收藏/全部/央视/卫视/地方） | `◀` / `▶` | 点击顶部分类标签 |
-| 抽屉内快翻 / 选台播放 | `▲` / `▼` 逐行、`CH±` / `PgUp/Dn` 翻页 + `OK` | 滑动并点击频道行 |
+| 上一台 / 下一台（零黑屏防抖预览） | `▲` / `▼`（可在快捷栏反转方向）、`CH±`、`PgUp/Dn`（预览中按 `OK` 立即切、`返回` 取消） | 全屏下滑 / 上滑 |
+| 打开频道列表（含收藏与地方分省） | 短按 `OK` / `Enter` | 点击屏幕左侧 1/3 |
+| 呼出底部快捷栏（刷新/收藏/画幅/换台方向） | `▶` 右键 / 长按 `OK` / `菜单`（默认高亮「刷新」，按 `▶`+`OK` 极速刷新） | 点击屏幕中右侧 2/3 |
+| 抽屉内切换分类（收藏/全部/央视/卫视/地方） | `◀` / `▶` | 点击顶部分类标签或两侧箭头 |
+| 抽屉内快翻 / 选台播放 | `▲` / `▼`（支持长按连滚锁视野）、`CH±` / `PgUp/Dn` 翻页 + `OK` | 滑动并点击频道行 |
 | 收藏 / 取消收藏频道 | 抽屉中按 `菜单` 或长按 `OK`；或按 `收藏` 键 | 点击频道右侧 `☆ / ★` 或快捷栏收藏 |
-| 切换画面比例（自适应 / 铺满 / 拉伸） | 快捷控制栏中选择「比例」 | 点击快捷栏「比例」按钮 |
-| 数字直跳（带频道名实时预览） | `0`–`9`（含小键盘，按 `OK` 立即确认） | — |
+| 切换画面比例 / 上下键方向 | 快捷控制栏中选择「比例」或「按键 ▲减▼加」 | 点击快捷栏对应按钮 |
+| 数字直跳（带频道名实时预览） | `0`–`9`（含小键盘，按 `OK` 立即跳转、`退格` 删位、`返回` 取消） | — |
 | 查看当前频道信息 / 暂停恢复 | `信息 (INFO)` / `播放暂停` | 点击中右侧呼出信息胶囊 |
-| 回看上一个频道 / 刷新当前频道 | `◀` 回看 / `▶` 或 `F5` 刷新 | 快捷栏按钮 / 双击屏幕刷新 |
+| 回看上一个频道 / 一键刷新 | `◀` 回看上台 / `▶`+`OK` 或 `F5` 刷新 | 快捷栏按钮 / 双击屏幕刷新 |
 | 关闭浮层 / 退出应用 | `返回`（主页双按返回防误退） | 点击空白处关闭浮层 |
 
 ---
@@ -149,13 +149,13 @@ Live channel health is monitored every 15 minutes from a Mainland China node and
 
 | Action | TV Remote | Touch |
 |--------|-----------|-------|
-| Prev / Next channel (debounced zapping) | `DPAD_UP` / `DPAD_DOWN`, `CH-` / `CH+`, `PageUp` / `PageDown` | Swipe down / up |
-| Open channel drawer (Favorites + Categories) | `OK` / `Enter` | Tap left 1/3 of screen |
-| Quick control bar (Zap / Favorite / Aspect) | `MENU` (while watching) | Tap center/right 2/3 |
-| Switch category (`Favorites / All / CCTV / Satellite / Local`) | `DPAD_LEFT` / `DPAD_RIGHT` (drawer open) | Tap category tab |
+| Prev / Next channel (zero-blackout preview zap) | `DPAD_UP` / `DPAD_DOWN` (reversible), `CH±`, `PgUp/Dn` (`OK` confirm / `BACK` cancel) | Swipe down / up |
+| Open channel drawer (Favorites + Categories) | Short-press `OK` / `Enter` | Tap left 1/3 of screen |
+| Quick control bar (Reload / Fav / Aspect / Key Dir) | `DPAD_RIGHT` / Long-press `OK` / `MENU` (`Reload` focused first) | Tap center/right 2/3 |
+| Switch category (`Favorites / All / CCTV / Satellite / Local`) | `DPAD_LEFT` / `DPAD_RIGHT` (drawer open) | Tap category tab or arrows |
 | Favorite / Unfavorite channel | `MENU` or long-press `OK` in drawer / `BOOKMARK` | Tap `☆ / ★` or quick bar |
-| Direct number jump (live preview) | `0`–`9` & numpad (`OK` to confirm immediately) | — |
-| Previous channel recall / Reload | `DPAD_LEFT` / `DPAD_RIGHT` (or `F5`) | Quick bar / Double tap |
+| Direct number jump (live preview + backspace) | `0`–`9`, numpad, `DEL` backspace, `OK` confirm | — |
+| Previous channel recall / Reload | `DPAD_LEFT` recall / `DPAD_RIGHT`+`OK` or `F5` reload | Quick bar / Double tap |
 | Close overlay / Exit app | `BACK` (double-press to exit) | Tap outside overlay |
 
 ### Tech Stack & Build

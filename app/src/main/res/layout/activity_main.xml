@@ -262,9 +262,25 @@
             android:paddingBottom="8dp">
 
             <TextView
+                android:id="@+id/btn_ctrl_reload"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="false"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="刷新"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
                 android:id="@+id/btn_ctrl_channels"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
                 android:background="@drawable/bg_action_btn"
                 android:clickable="true"
                 android:focusable="false"
@@ -273,38 +289,6 @@
                 android:paddingRight="14dp"
                 android:paddingBottom="8dp"
                 android:text="频道列表"
-                android:textColor="#FFFFFFFF"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btn_ctrl_prev"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginLeft="8dp"
-                android:background="@drawable/bg_action_btn"
-                android:clickable="true"
-                android:focusable="false"
-                android:paddingLeft="14dp"
-                android:paddingTop="8dp"
-                android:paddingRight="14dp"
-                android:paddingBottom="8dp"
-                android:text="上一台"
-                android:textColor="#FFFFFFFF"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btn_ctrl_next"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginLeft="8dp"
-                android:background="@drawable/bg_action_btn"
-                android:clickable="true"
-                android:focusable="false"
-                android:paddingLeft="14dp"
-                android:paddingTop="8dp"
-                android:paddingRight="14dp"
-                android:paddingBottom="8dp"
-                android:text="下一台"
                 android:textColor="#FFFFFFFF"
                 android:textSize="13sp" />
 
@@ -321,22 +305,6 @@
                 android:paddingRight="14dp"
                 android:paddingBottom="8dp"
                 android:text="回看上台"
-                android:textColor="#FFFFFFFF"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btn_ctrl_reload"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginLeft="8dp"
-                android:background="@drawable/bg_action_btn"
-                android:clickable="true"
-                android:focusable="false"
-                android:paddingLeft="14dp"
-                android:paddingTop="8dp"
-                android:paddingRight="14dp"
-                android:paddingBottom="8dp"
-                android:text="刷新"
                 android:textColor="#FFFFFFFF"
                 android:textSize="13sp" />
 
@@ -369,6 +337,54 @@
                 android:paddingRight="14dp"
                 android:paddingBottom="8dp"
                 android:text="比例 自适应"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_keydir"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="false"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="按键 ▲减▼加"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_prev"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="false"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="上一台"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_ctrl_next"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/bg_action_btn"
+                android:clickable="true"
+                android:focusable="false"
+                android:paddingLeft="14dp"
+                android:paddingTop="8dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="8dp"
+                android:text="下一台"
                 android:textColor="#FFFFFFFF"
                 android:textSize="13sp" />
         </LinearLayout>
@@ -501,5 +517,14 @@
             android:layout_marginTop="4dp"
             android:textColor="#D9FFFFFF"
             android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/number_input_subhint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="按 OK 立即跳转   返回 取消"
+            android:textColor="#73FFFFFF"
+            android:textSize="11sp" />
     </LinearLayout>
 </FrameLayout>
